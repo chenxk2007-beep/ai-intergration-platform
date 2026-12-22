@@ -15,3 +15,18 @@ spring:
 mybatis:
   configuration:
     map-underscore-to-camel-case: true
+
+# 管理员接口鉴权（/api/v1/admin/** 需请求头 X-Admin-Token）；生产请用环境变量 ADMIN_TOKEN 覆盖
+admin:
+  token: ${ADMIN_TOKEN:admin-dev-token}
+
+# 任务相关配置
+task:
+  # 卡住判定阈值（秒）：非终态任务超过这么久没更新 → 定时扫描把它置为 FAILED（默认 5 分钟）
+  stuck-timeout-seconds: ${TASK_STUCK_TIMEOUT_SECONDS:300}
+
+# 调试台可用模型（GET /api/v1/models 的下拉选项，mock 提供方）
+chat:
+  models:
+    - mock-fast
+    - mock-chat

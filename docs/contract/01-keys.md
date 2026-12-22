@@ -36,7 +36,7 @@
 
 - **方法与路径**：`GET /api/v1/admin/keys`
 - **用途**：密钥管理页表格数据
-- **鉴权**：无（v1.0，待补管理员鉴权）
+- **鉴权**：需请求头 `X-Admin-Token`（管理员 Token，见 00-common.md）
 - **请求参数**：无
 - **请求示例**：
 
@@ -73,7 +73,7 @@ curl http://localhost:8080/api/v1/admin/keys
 
 - **方法与路径**：`POST /api/v1/admin/keys`
 - **用途**：新建一把虚拟密钥
-- **鉴权**：无（v1.0）
+- **鉴权**：需请求头 `X-Admin-Token`（管理员 Token，见 00-common.md）
 - **请求参数（query）**：
 
 | 参数名 | 位置 | 类型 | 必填 | 默认值 | 说明 / 约束 |
@@ -102,7 +102,7 @@ curl -X POST "http://localhost:8080/api/v1/admin/keys?name=运营系统&quota=50
 
 - **方法与路径**：`POST /api/v1/admin/keys/{id}/enabled`
 - **用途**：启用或禁用某把密钥（“禁用”= 软删除；“恢复”= `enabled=true`，**没有单独的恢复接口**）
-- **鉴权**：无（v1.0）
+- **鉴权**：需请求头 `X-Admin-Token`（管理员 Token，见 00-common.md）
 - **请求参数**：
 
 | 参数名 | 位置 | 类型 | 必填 | 说明 / 约束 |
@@ -130,7 +130,7 @@ curl -X POST "http://localhost:8080/api/v1/admin/keys/1/enabled?enabled=false"
 
 - **方法与路径**：`POST /api/v1/admin/keys/{id}/reset`
 - **用途**：把 `usedTokens` 清零（相当于“重新开始算”）
-- **鉴权**：无（v1.0）
+- **鉴权**：需请求头 `X-Admin-Token`（管理员 Token，见 00-common.md）
 - **请求参数**：
 
 | 参数名 | 位置 | 类型 | 必填 | 说明 / 约束 |
@@ -190,7 +190,7 @@ curl -X POST "http://localhost:8080/api/v1/admin/keys/1/reset"
 | --- | --- | --- |
 | 1 | `name` 非空校验 | ✅ 已实现（2026-12-22）：空串 / 纯空白 / 超 64 字符 → 400 |
 | 2 | `quota > 0` 校验 | ✅ 已实现（2026-12-22）：负数 / 0 → 400 |
-| 3 | 管理员鉴权 | `/api/v1/admin/**` 目前无鉴权 |
+| 3 | 管理员鉴权 | ✅ 已实现（2026-12-22）：X-Admin-Token 静态 Token（见 00-common.md） |
 | 4 | 列表脱敏 / 查看完整密钥接口 | 列表接口返回完整 `keyValue`；建议改为打码，另提供受鉴权保护的查完整接口 |
 | 5 | 长期未用清理 | “90 天未用 → 禁用/归档”。注意：**虚拟密钥是网关自己的数据**，厂商那边只有网关配置的那一把真密钥——不存在“从厂商删除虚拟密钥” |
 | 6 | 操作审计（可选） | 记录谁禁用/重置了密钥 |

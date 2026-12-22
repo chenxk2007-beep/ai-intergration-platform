@@ -34,7 +34,7 @@
 
 - **方法与路径**：`GET /api/v1/admin/logs`
 - **用途**：调用日志页表格数据
-- **鉴权**：无（v1.0 暂未鉴权，待补管理员鉴权）
+- **鉴权**：需请求头 `X-Admin-Token`（管理员 Token，见 00-common.md）
 - **请求参数（query）**：
 
 | 参数名 | 位置 | 类型 | 必填 | 默认值 | 说明 / 约束 |
@@ -124,7 +124,7 @@ curl "http://localhost:8080/api/v1/admin/logs?page=1&size=20&provider=deepseek&s
 | # | 事项 | 说明 |
 | --- | --- | --- |
 | 1 | 分页 + 筛选的实现 | ✅ 已实现（2026-12-22）：GET /api/v1/admin/logs 已支持 page/size/provider/success/apiKeyId/startTime/endTime |
-| 2 | 管理员鉴权 | `/api/v1/admin/**` 目前无鉴权 |
+| 2 | 管理员鉴权 | ✅ 已实现（2026-12-22）：X-Admin-Token 静态 Token |
 | 3 | 密钥名称 | 若前端要显示密钥名，可用 `/api/v1/admin/keys` 列表映射，或后端在日志里直接带 `apiKeyName`（可选） |
 | 4 | 索引 | 数据库需为 `created_at`、`api_key_id`、`provider_name` 等筛选字段建索引（数据量大了才明显） |
 

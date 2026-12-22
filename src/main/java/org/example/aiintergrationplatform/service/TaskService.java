@@ -37,6 +37,10 @@ public class TaskService {
     /** 最大重试次数上限（已确认：不能超过 3 次） */
     private static final int MAX_RETRY = 3;
 
+    /** 卡住判定阈值（秒）：任务非终态且超过这么久没更新 → 判为卡住（默认 300 秒 = 5 分钟） */
+    @org.springframework.beans.factory.annotation.Value("${task.stuck-timeout-seconds:300}")
+    private long stuckTimeoutSeconds = 300;
+
     private final TaskMapper taskMapper;
     private final TaskStateLogMapper stateLogMapper;
     private final TaskEventHub eventHub;
@@ -351,6 +355,45 @@ public class TaskService {
             return new ReviewResult(false, "内容过短");
         }
         return new ReviewResult(true, "内容符合要求");
+    }
+
+    /**
+     * 卡住任务回收（定时器每 30 秒调一次）：
+     *   非终态 + updated_at 早于 now(UTC) - stuckTimeoutSeconds → 置 FAILED + 写日志 + 推 SSE done
+     * CREATED 状态按状态机不能直接 FAIL：先补一个 START 到 GENERATING 再 FAIL。
+     */
+    public int recoverStuckTasks() {
+        LocalDateTime threshold = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(stuckTimeoutSeconds);
+        List<AiTask> stuck = taskMapper.selectStuck(threshold);
+        int recovered = 0;
+        for (AiTask task : stuck) {
+            TaskState st = TaskState.parse(task.getState());
+            if (st == null || st.isTerminal()) {
+                continue;
+            }
+            if (!TaskStateMachine.canFire(st, TaskEvent.FAIL)) {
+                if (st == TaskState.CREATED && TaskStateMachine.canFire(st, TaskEvent.START)) {
+                    if (!transition(task, TaskEvent.START, "恢复扫描：开始处理", null)) {
+                        continue;
+                    }
+                    task = taskMapper.selectByTaskId(task.getTaskId());
+                    if (task == null) {
+                        continue;
+                    }
+                    st = TaskState.parse(task.getState());
+                    if (st == null || !TaskStateMachine.canFire(st, TaskEvent.FAIL)) {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
+            }
+            String msg = "任务长时间未更新，已判定卡住并终止";
+            if (transition(task, TaskEvent.FAIL, "卡住回收：" + msg, t -> t.setLastError(msg))) {
+                recovered++;
+            }
+        }
+        return recovered;
     }
 
     private void sleep(long ms) {

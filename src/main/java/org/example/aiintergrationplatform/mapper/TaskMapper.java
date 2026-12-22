@@ -78,4 +78,16 @@ public interface TaskMapper {
             </script>
             """)
     long count(@Param("apiKeyId") Long apiKeyId, @Param("state") String state);
+
+    /** 卡住任务回收用：非终态 + updated_at 早于阈值（阈值由调用方按 UTC 算好传入） */
+    @Select("""
+            SELECT id, task_id, api_key_id, goal, state, retry_count, max_retry,
+                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at
+            FROM ai_task
+            WHERE state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
+              AND updated_at < #{threshold}
+            ORDER BY id ASC
+            LIMIT 50
+            """)
+    List<AiTask> selectStuck(@Param("threshold") java.time.LocalDateTime threshold);
 }
