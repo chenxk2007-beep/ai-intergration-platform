@@ -19,7 +19,7 @@
 - ✅ 后端：限流（Redis+Lua 令牌桶 20/5s）+ 配额（总额度 402）+ 每日预算硬上限（按天 Redis 计数，402 今日预算已用完）
 - ✅ 后端：任务两级状态机（`ai_task_step` 步骤表）+ 断点续跑（跳过已 SUCCEEDED 步骤）+ 心跳租约（lease_until 6s / 2s 心跳 / 过期重新调度）
 - ✅ 后端：简历对齐补充——MyBatis-Plus（`BaseMapper` + `LambdaQueryWrapper`）、Spring AI 适配器（type: `spring-ai`，`OpenAiChatModel` + `ChatClient`）、RabbitMQ 高可靠投递（持久化消息 + 发布确认 + 手动 ack + 死信队列，`TASK_MQ_ENABLED=true` 启用）、`@Transactional` 事务
-- ⏳ 待做：前端 `web/`
+- ✅ 前端 `web/`：Vue3 + Vite + TypeScript + Element Plus + Vue Router + Pinia + Axios（管理台：密钥 / 日志 / 任务；业务方：对话调试台 / 我的任务；两个登录页 + 路由守卫；统一请求封装 + SSE 流式）
 
 ## 技术栈
 
@@ -100,6 +100,17 @@ GET http://localhost:8080/api/v1/admin/keys
 ### 默认演示数据
 
 - 种子密钥：`sk-4db5f72afd454ef8a1b2c3d4`（"演示密钥"，额度 1,000,000）
+
+### 启动前端（web/）
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173 ，/api 代理到 http://localhost:8080
+```
+
+- 管理员登录：`/admin/login`，输入 `admin-dev-token`（`X-Admin-Token`）
+- 业务方登录：`/play/login`，输入一把虚拟密钥 `sk-...`（`X-Api-Key`，可在管理台"密钥管理"页新建）
 
 ## 配置项（环境变量可覆盖）
 
