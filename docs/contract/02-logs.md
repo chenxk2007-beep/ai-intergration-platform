@@ -123,7 +123,7 @@ curl "http://localhost:8080/api/v1/admin/logs?page=1&size=20&provider=deepseek&s
 
 | # | 事项 | 说明 |
 | --- | --- | --- |
-| 1 | 分页 + 筛选的实现 | 参考项目原本只返回最近 50 条（无分页无筛选）；本项目从零设计，后端需按本契约实现 |
+| 1 | 分页 + 筛选的实现 | ✅ 已实现（2026-12-22）：GET /api/v1/admin/logs 已支持 page/size/provider/success/apiKeyId/startTime/endTime |
 | 2 | 管理员鉴权 | `/api/v1/admin/**` 目前无鉴权 |
 | 3 | 密钥名称 | 若前端要显示密钥名，可用 `/api/v1/admin/keys` 列表映射，或后端在日志里直接带 `apiKeyName`（可选） |
 | 4 | 索引 | 数据库需为 `created_at`、`api_key_id`、`provider_name` 等筛选字段建索引（数据量大了才明显） |
