@@ -53,3 +53,52 @@ CREATE TABLE IF NOT EXISTS usage_log
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci COMMENT = '调用日志表（一次模型调用一行）';
+
+-- =============================================================
+-- 表 3：ai_task（任务表）—— 状态机的持久化
+-- state 字段把“任务走到哪一步”写进数据库；重启后能续跑
+-- =============================================================
+
+CREATE TABLE IF NOT EXISTS ai_task
+(
+    id                  BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    task_id             VARCHAR(64)   NOT NULL COMMENT '对外任务编号 task-xxxxxxxx',
+    api_key_id          BIGINT        NOT NULL COMMENT '所属密钥 id（api_key.id）',
+    goal                VARCHAR(2000) NOT NULL COMMENT '任务目标',
+    state               VARCHAR(32)   NOT NULL COMMENT '当前状态（8 个枚举之一）',
+    retry_count         INT           NOT NULL DEFAULT 0 COMMENT '已重写次数',
+    max_retry           INT           NOT NULL DEFAULT 3 COMMENT '最多重写次数（不超过 3）',
+    draft_content       TEXT          NULL COMMENT '初稿内容',
+    final_content       TEXT          NULL COMMENT '定稿内容',
+    last_error          VARCHAR(500)  NULL COMMENT '最近一次错误摘要（脱敏）',
+    last_review_comment VARCHAR(500)  NULL COMMENT '最近一次审查意见',
+    created_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间（UTC）',
+    updated_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '最近更新时间（UTC）',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ai_task_task_id (task_id),
+    KEY idx_ai_task_state (state),
+    KEY idx_ai_task_api_key (api_key_id),
+    CONSTRAINT fk_ai_task_api_key FOREIGN KEY (api_key_id) REFERENCES api_key (id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci COMMENT = '多步任务表';
+
+-- =============================================================
+-- 表 4：task_state_log（状态流转日志）—— 任务的“行车记录仪”
+-- 只追加、不修改；每次状态变化都记一行
+-- =============================================================
+
+CREATE TABLE IF NOT EXISTS task_state_log
+(
+    id         BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    task_id    VARCHAR(64)  NOT NULL COMMENT '任务编号',
+    from_state VARCHAR(32)  NULL COMMENT '从哪个状态来（第一条为 NULL）',
+    to_state   VARCHAR(32)  NOT NULL COMMENT '到哪个状态去',
+    event      VARCHAR(32)  NOT NULL COMMENT '触发事件（CREATE/START/GENERATED/...）',
+    detail     VARCHAR(500) NULL COMMENT '说明',
+    created_at DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '时间（UTC）',
+    PRIMARY KEY (id),
+    KEY idx_task_state_log_task (task_id, id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci COMMENT = '任务状态流转日志表';

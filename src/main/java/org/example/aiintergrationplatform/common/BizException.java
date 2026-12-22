@@ -42,4 +42,9 @@ public class BizException extends RuntimeException {
     public static BizException rateLimited(String message) {
         return new BizException(429, message);
     }
+
+    /** 状态冲突（409）：参数没错，但当前状态不允许这个操作 */
+    public static BizException conflict(String message) {
+        return new BizException(409, message);
+    }
 }

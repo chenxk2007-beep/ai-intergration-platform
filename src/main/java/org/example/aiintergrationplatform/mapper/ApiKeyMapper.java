@@ -59,4 +59,12 @@ public interface ApiKeyMapper {
             """)
     int resetUsedTokens(@Param("id") Long id,
                         @Param("updatedAt") LocalDateTime updatedAt);
+
+    /** 按 key_value 查密钥（鉴权用） */
+    @Select("""
+            SELECT id, key_value, display_name, enabled, quota_tokens, used_tokens, created_at, updated_at
+            FROM api_key
+            WHERE key_value = #{keyValue}
+            """)
+    ApiKey selectByKeyValue(@Param("keyValue") String keyValue);
 }

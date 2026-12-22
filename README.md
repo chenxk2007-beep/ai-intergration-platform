@@ -8,9 +8,11 @@
 ## 当前进度
 
 - ✅ 契约：5 个模块 v1.0（17 个接口）
-- ✅ 数据库：`api_key` 表 + 种子数据
+- ✅ 数据库：`api_key` 表 + `usage_log` 表 + 种子数据
 - ✅ 后端：密钥管理 4 个接口（`GET/POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/enabled`、`POST /api/v1/admin/keys/{id}/reset`）+ 全局异常处理 + 参数校验
-- ⏳ 待做：`usage_log`（调用日志）、任务状态机、调试台（chat/SSE）、前端 `web/`
+- ✅ 后端：调用日志 `GET /api/v1/admin/logs`（分页 + provider / success / apiKeyId / startTime / endTime 筛选）
+- ✅ 后端：任务状态机（03-tasks）：提交 / 列表 / 详情 / 历史 / SSE 订阅 / 取消 + 管理端 3 个接口（Mock 生成与审查，maxRetry=3）
+- ⏳ 待做：调试台（04-chat）、前端 `web/`
 
 ## 技术栈
 
@@ -27,12 +29,14 @@
 ```
 ai-intergration-platform/
 ├─ src/main/java/org/example/aiintergrationplatform/
-│  ├─ common/       ApiResponse / BizException / GlobalExceptionHandler
-│  ├─ controller/   AdminKeyController
-│  ├─ service/      ApiKeyService
-│  ├─ mapper/       ApiKeyMapper（MyBatis 注解 SQL）
-│  ├─ entity/       ApiKey
-│  └─ dto/          ApiKeyView
+│  ├─ common/       ApiResponse / PageResult / BizException / GlobalExceptionHandler
+│  ├─ config/       AsyncConfig（线程池 + @EnableScheduling）
+│  ├─ domain/       TaskState / TaskEvent / TaskStateMachine / 非法迁移异常
+│  ├─ controller/   AdminKeyController / AdminLogController / TaskController / AdminTaskController
+│  ├─ service/      ApiKeyService / UsageLogService / TaskService / TaskEventHub(SSE)
+│  ├─ mapper/       ApiKeyMapper / UsageLogMapper / TaskMapper / TaskStateLogMapper
+│  ├─ entity/       ApiKey / UsageLog / AiTask / TaskStateLog
+│  └─ dto/          ApiKeyView / UsageLogView / TaskView / StateHistoryView / SubmitTaskRequest
 ├─ src/main/resources/application.yaml
 ├─ docs/contract/   接口契约（5 个模块）
 ├─ docs/db/         schema.sql（建表 + 种子数据）

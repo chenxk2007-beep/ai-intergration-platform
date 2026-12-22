@@ -1,9 +1,11 @@
 package org.example.aiintergrationplatform.common;
 
+import org.example.aiintergrationplatform.domain.IllegalTaskTransitionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -42,6 +44,22 @@ public class GlobalExceptionHandler {
         log.warn("参数类型错误: {}", e.getMessage());
         return ResponseEntity.badRequest()
                 .body(ApiResponse.fail(400, "参数类型错误：" + e.getName()));
+    }
+
+    /** 非法的状态迁移（状态机不允许的组合）→ 409 冲突 */
+    @ExceptionHandler(IllegalTaskTransitionException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIllegalTransition(IllegalTaskTransitionException e) {
+        log.warn("非法状态迁移: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.fail(409, e.getMessage()));
+    }
+
+    /** 请求体缺失或 JSON 格式错误 → 400 */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNotReadable(HttpMessageNotReadableException e) {
+        log.warn("请求体不可读: {}", e.getMessage());
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.fail(400, "请求体缺失或格式错误"));
     }
 
     /** 兜底：其余所有异常 → 500（对外只给一句通用提示，原始异常记到服务端日志） */

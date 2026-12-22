@@ -31,6 +31,24 @@ public class ApiKeyService {
     }
 
     /**
+     * 业务接口鉴权：拿请求头里的 X-Api-Key 查 api_key 表。
+     * 三种失败都给 401（对应契约 00-common.md 鉴权约定）。
+     */
+    public ApiKey authenticate(String keyValue) {
+        if (keyValue == null || keyValue.isBlank()) {
+            throw BizException.unauthorized("缺少 API Key，请在请求头 X-Api-Key 中携带");
+        }
+        ApiKey key = apiKeyMapper.selectByKeyValue(keyValue.trim());
+        if (key == null) {
+            throw BizException.unauthorized("无效的 API Key");
+        }
+        if (!Boolean.TRUE.equals(key.getEnabled())) {
+            throw BizException.unauthorized("该 API Key 已被禁用");
+        }
+        return key;
+    }
+
+    /**
      * 新建密钥：sk- + 24 位十六进制。
      * 校验（契约 01-keys 2.2）：name 非空且非纯空白、长度 ≤ 64；quota > 0。
      */

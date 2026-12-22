@@ -58,7 +58,7 @@
 | `stateLabel` | string | 状态中文名 | 如“生成中” |
 | `finished` | boolean | 是否终态 | `true` = COMPLETED / FAILED / CANCELLED |
 | `retryCount` | number | 已重写次数 | ≥ 0 |
-| `maxRetry` | number | 最多重写次数 | 默认 2 |
+| `maxRetry` | number | 最多重写次数 | **默认 3（上限 3）** |
 | `draftContent` | string \| null | 初稿内容 | 未生成时为 `null` |
 | `finalContent` | string \| null | 定稿内容 | 未完成时为 `null` |
 | `lastError` | string \| null | 最近一次错误摘要 | ⚠ 同 logs：**只放脱敏摘要，不暴露原始异常** |
@@ -214,8 +214,8 @@
 | # | 事项 | 说明 |
 | --- | --- | --- |
 | 1 | `/api/v1/admin/**` 管理员鉴权 | 管理员任务接口（3.7）同样无鉴权，需补 |
-| 2 | 任务归属校验 | 用 A 的 key 查 B 的任务 → 404（已确认，不泄漏存在性） |
-| 3 | SSE 实现 | `SseEmitter` 超时、心跳、终态关闭；补一个轮询兜底也可 |
+| 2 | 任务归属校验 | ✅ 已实现（2026-12-22）：越权查/订阅 → 404 |
+| 3 | SSE 实现 | ✅ 已实现（2026-12-22）：`SseEmitter`（30min 超时）、10s 心跳、终态推 done 后关闭 |
 | 4 | 卡住任务回收 | 后端需要“超时未更新→回收/置 FAILED”的机制（如定时扫描 30 秒租约） |
 | 5 | `lastError` 脱敏 | 同 02-logs 的 `errorMessage`：只放摘要，不暴露原始异常 |
 | 6 | 状态迁移表 | 已确认：REVIEWING / FINALIZING 不可取消 |
@@ -236,3 +236,4 @@
 | 10 | 取消仅允许 CREATED / GENERATING / RETRYING 三个状态；REVIEWING / FINALIZING 及终态取消 → 409 | 已确认 |
 | 11 | 管理员任务接口 `/api/v1/admin/tasks/**` | 已确认：管理员看全部任务，普通用户只能看自己的 |
 | 12 | `TaskView` 增加 `apiKeyId` 字段 | 管理员视图要显示“谁的任务” |
+| 13 | `maxRetry` 默认 3（上限 3） | 已确认：最大重试次数不能超过 3 次 |
