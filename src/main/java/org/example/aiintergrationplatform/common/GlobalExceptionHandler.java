@@ -4,6 +4,7 @@ import org.example.aiintergrationplatform.domain.IllegalTaskTransitionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -27,6 +28,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleBiz(BizException e) {
         log.warn("业务异常 [{}]: {}", e.getCode(), e.getMessage());
         return ResponseEntity.status(toHttpStatus(e.getCode()))
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(e.getCode(), e.getMessage()));
     }
 
@@ -35,6 +37,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleMissingParam(MissingServletRequestParameterException e) {
         log.warn("缺少参数: {}", e.getMessage());
         return ResponseEntity.badRequest()
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(400, "缺少必填参数：" + e.getParameterName()));
     }
 
@@ -43,6 +46,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
         log.warn("参数类型错误: {}", e.getMessage());
         return ResponseEntity.badRequest()
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(400, "参数类型错误：" + e.getName()));
     }
 
@@ -51,6 +55,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleIllegalTransition(IllegalTaskTransitionException e) {
         log.warn("非法状态迁移: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(409, e.getMessage()));
     }
 
@@ -59,6 +64,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleNotReadable(HttpMessageNotReadableException e) {
         log.warn("请求体不可读: {}", e.getMessage());
         return ResponseEntity.badRequest()
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(400, "请求体缺失或格式错误"));
     }
 
@@ -67,6 +73,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception e) {
         log.error("未预期的异常", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(500, "服务器内部错误"));
     }
 

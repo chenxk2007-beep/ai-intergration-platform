@@ -11,6 +11,13 @@ spring:
     password: ${DB_PASSWORD:ai_intergration}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
+  # Redis（限流令牌桶用）
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 1000ms
+
 # MyBatis：下划线列名 → 驼峰属性（display_name → displayName）
 mybatis:
   configuration:
@@ -30,3 +37,9 @@ chat:
   models:
     - mock-fast
     - mock-chat
+
+# 限流（Redis + Lua 令牌桶，按密钥分桶：capacity 突发上限，refill-per-second 每秒补充）
+ratelimit:
+  enabled: ${RATELIMIT_ENABLED:true}
+  capacity: ${RATELIMIT_CAPACITY:20}
+  refill-per-second: ${RATELIMIT_REFILL_PER_SECOND:5}

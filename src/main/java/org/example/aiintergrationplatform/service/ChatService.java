@@ -11,6 +11,7 @@ import org.example.aiintergrationplatform.entity.ApiKey;
 import org.example.aiintergrationplatform.entity.UsageLog;
 import org.example.aiintergrationplatform.mapper.ApiKeyMapper;
 import org.example.aiintergrationplatform.mapper.UsageLogMapper;
+import org.example.aiintergrationplatform.ratelimit.TokenBucketRateLimiter;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -42,17 +43,20 @@ public class ChatService {
     private final UsageLogMapper usageLogMapper;
     private final ApiKeyMapper apiKeyMapper;
     private final ChatProperties chatProperties;
+    private final TokenBucketRateLimiter rateLimiter;
     private final Executor taskExecutor;
 
     public ChatService(ApiKeyService apiKeyService,
                        UsageLogMapper usageLogMapper,
                        ApiKeyMapper apiKeyMapper,
                        ChatProperties chatProperties,
+                       TokenBucketRateLimiter rateLimiter,
                        @Qualifier("taskWorkerExecutor") Executor taskExecutor) {
         this.apiKeyService = apiKeyService;
         this.usageLogMapper = usageLogMapper;
         this.apiKeyMapper = apiKeyMapper;
         this.chatProperties = chatProperties;
+        this.rateLimiter = rateLimiter;
         this.taskExecutor = taskExecutor;
     }
 
@@ -69,6 +73,7 @@ public class ChatService {
         ApiKey key = apiKeyService.authenticate(apiKeyValue);
         String userContent = validateAndGetPrompt(request);
         String model = resolveModel(request.model());
+        checkAccess(key);   // 限流 429 → 配额 402
 
         long start = System.currentTimeMillis();
         String requestId = newRequestId();
@@ -103,6 +108,7 @@ public class ChatService {
         ApiKey key = apiKeyService.authenticate(apiKeyValue);
         String userContent = validateAndGetPrompt(request);
         String model = resolveModel(request.model());
+        checkAccess(key);   // 限流 429 → 配额 402（在开始推流之前返回普通 JSON）
 
         SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);   // 5 分钟超时
         String requestId = newRequestId();
@@ -171,6 +177,22 @@ public class ChatService {
     }
 
     // ===================== 辅助 =====================
+
+    /**
+     * 三道闸门的后两道（顺序：鉴权 401 → 校验 400 → 限流 429 → 配额 402）。
+     *   限流：每个密钥一个 Redis 令牌桶（容量 capacity，每秒补 refill）。
+     *   配额：usedTokens >= quotaTokens → 402 额度不足（请求被拒）。
+     */
+    private void checkAccess(ApiKey key) {
+        if (!rateLimiter.tryAcquire(key.getId())) {
+            throw BizException.rateLimited("请求过于频繁，请稍后重试");
+        }
+        long quota = key.getQuotaTokens() == null ? 0L : key.getQuotaTokens();
+        long used = key.getUsedTokens() == null ? 0L : key.getUsedTokens();
+        if (used >= quota) {
+            throw BizException.quotaExceeded("额度不足");
+        }
+    }
 
     private String validateAndGetPrompt(ChatRequest request) {
         if (request == null || request.messages() == null || request.messages().isEmpty()) {

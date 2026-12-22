@@ -14,7 +14,8 @@
 - ✅ 后端：任务状态机（03-tasks）：提交 / 列表 / 详情 / 历史 / SSE 订阅 / 取消 + 管理端 3 个接口（Mock 生成与审查，maxRetry=3）
 - ✅ 后端：管理接口鉴权（`X-Admin-Token` 静态 Token）+ 卡住任务回收（每 30s 扫描、5 分钟未更新判 FAILED）
 - ✅ 后端：调试台 04-chat 最小实现（`/api/v1/models`、`/api/v1/chat`、`/api/v1/chat/stream` SSE、mock-fail、usage_log 记账、CLIENT_ABORTED）
-- ⏳ 待做：限流（429）/ 配额检查（402）/ 真实模型上游 / 前端 `web/`
+- ✅ 后端：限流（Redis+Lua 分布式令牌桶，按密钥分桶：capacity=20 / refill=5/s）+ 配额检查（usedTokens >= quotaTokens → 402）
+- ⏳ 待做：真实模型上游 / 前端 `web/`
 
 ## 技术栈
 
@@ -47,6 +48,8 @@ ai-intergration-platform/
 ```
 
 ## 快速开始
+
+> 运行依赖：JDK 21 + Maven、MySQL 8（3307，库 `ai_intergration`）、Redis（6379，限流用；连不上时 fail-open 放行）。
 
 ### 方式 A：Docker Compose 一键起 MySQL（推荐）
 
@@ -99,6 +102,10 @@ GET http://localhost:8080/api/v1/admin/keys
 | `DB_USERNAME` | `ai_intergration` |
 | `DB_PASSWORD` | `ai_intergration` |
 | `ADMIN_TOKEN` | `admin-dev-token` |
+| `REDIS_HOST` | `localhost` |
+| `REDIS_PORT` | `6379` |
+| `RATELIMIT_CAPACITY` | `20` |
+| `RATELIMIT_REFILL_PER_SECOND` | `5` |
 
 ## 约定
 

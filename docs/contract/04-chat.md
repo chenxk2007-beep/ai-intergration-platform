@@ -176,7 +176,7 @@ data: {"requestId":"req-7f3a9c01d2e4b5a6","provider":"deepseek","model":"deepsee
 | 3 | 流式 usage | 目前 Mock 用估算（字符数/2）；接真实上游时再开 `stream_options.include_usage` |
 | 4 | 错误信息脱敏 | `error.message` 同 02-logs：只放摘要，不暴露原始异常/上游报文 |
 | 5 | 降级/重试逻辑 | 未吐字前允许换 provider；`alreadyEmitted=true` 后只能终止 |
-| 6 | 额度/限流检查 | ⏳ 待做（下一模块）：402 配额检查、429 限流；流开始前返回普通 JSON |
+| 6 | 额度/限流检查 | ✅ 已实现（2026-12-22）：顺序 鉴权→校验→限流（Redis+Lua 令牌桶，按密钥分桶，capacity=20 / refill=5/s）→配额（usedTokens >= quotaTokens → 402）；流开始前返回普通 JSON；429 不带 Retry-After |
 
 ## 5. 决策记录
 
