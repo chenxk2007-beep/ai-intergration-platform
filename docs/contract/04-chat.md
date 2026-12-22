@@ -79,7 +79,8 @@
 | --- | --- | --- | --- |
 | 没带/带错/被禁用 X-Api-Key | 401 | 401 | （同公共约定） |
 | `messages` 为空 / 参数类型错 | 400 | 400 | messages 不能为空 |
-| 密钥额度不足 | 402 | 402 | 额度不足 |
+| 总额度不足 | 402 | 402 | 额度不足 |
+| 每日预算用尽 | 402 | 402 | 今日预算已用完 |
 | 触发限流 | 429 | 429 | 请求过于频繁，请稍后重试 |
 | 所有模型提供方都失败 | 503 | 503 | 所有模型提供方均调用失败 |
 
@@ -175,7 +176,7 @@ data: {"requestId":"req-7f3a9c01d2e4b5a6","provider":"deepseek","model":"deepsee
 | 2 | 客户端中断记录 | ✅ 已实现（2026-12-22）：发送失败 → `CLIENT_ABORTED` 写 `usage_log`（已产生的 token 照实记） |
 | 3 | 流式 usage | 目前 Mock 用估算（字符数/2）；接真实上游时再开 `stream_options.include_usage` |
 | 4 | 错误信息脱敏 | `error.message` 同 02-logs：只放摘要，不暴露原始异常/上游报文 |
-| 5 | 降级/重试逻辑 | 未吐字前允许换 provider；`alreadyEmitted=true` 后只能终止 |
+| 5 | 降级/重试逻辑 | ✅ 已实现（2026-12-22）：Provider 降级链 + 熔断；未吐字前允许换 provider；`alreadyEmitted=true` 后只能终止 |
 | 6 | 额度/限流检查 | ✅ 已实现（2026-12-22）：顺序 鉴权→校验→限流（Redis+Lua 令牌桶，按密钥分桶，capacity=20 / refill=5/s）→配额（usedTokens >= quotaTokens → 402）；流开始前返回普通 JSON；429 不带 Retry-After |
 
 ## 5. 决策记录
@@ -193,3 +194,7 @@ data: {"requestId":"req-7f3a9c01d2e4b5a6","provider":"deepseek","model":"deepsee
 | 9 | 请求体接受 `model` / `temperature` / `maxTokens` 可选字段 | 已确认全部采用 |
 | 10 | 响应保留 `requestId` / `provider` / `usage` / `fallbackUsed` / `attemptCount` | 已确认全部保留 |
 | 11 | 停止生成写入 `usage_log`（`CLIENT_ABORTED`） | 已确认应该记录 |
+| 12 | 多厂商 Provider 适配：`ChatProvider` 接口 + `MockChatProvider` + `OpenAiCompatibleProvider` | 统一接口屏蔽厂商差异；换厂商改配置/加实现，业务层零改动 |
+| 13 | 超时分层（由内向外递增）：connect-timeout-ms(3s) < timeout-ms(30/60s) < route.total-budget-ms(60s) | 内层快速失败，外层总预算兜住整条链 |
+| 14 | 降级链 + 熔断（Redis 共享）：priority 升序、max-attempts；连续失败 3 次 → 熔断 30s → 半开只放 1 个探测 | 主模型挂了自动切轻量备用模型；恢复瞬间不被流量再次打挂 |
+| 15 | 每日预算硬上限（按密钥、按 UTC 自然日，Redis `budget:key:{id}:{yyyyMMdd}`） | 超过 → 402 今日预算已用完；防止异常死循环夜间刷爆预算 |

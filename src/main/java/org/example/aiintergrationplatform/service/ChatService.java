@@ -11,7 +11,16 @@ import org.example.aiintergrationplatform.entity.ApiKey;
 import org.example.aiintergrationplatform.entity.UsageLog;
 import org.example.aiintergrationplatform.mapper.ApiKeyMapper;
 import org.example.aiintergrationplatform.mapper.UsageLogMapper;
+import org.example.aiintergrationplatform.provider.ChatCompletion;
+import org.example.aiintergrationplatform.provider.ChatProviderRegistry;
+import org.example.aiintergrationplatform.provider.ChatUtils;
+import org.example.aiintergrationplatform.provider.ClientAbortException;
+import org.example.aiintergrationplatform.provider.ProviderException;
+import org.example.aiintergrationplatform.ratelimit.DailyBudgetService;
 import org.example.aiintergrationplatform.ratelimit.TokenBucketRateLimiter;
+import org.example.aiintergrationplatform.route.ProviderCircuitBreaker;
+import org.example.aiintergrationplatform.route.RoutePlanner;
+import org.example.aiintergrationplatform.route.RouteTarget;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -20,30 +29,41 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 调试台对话（契约 04-chat.md —— 最小实现）：
- *   - 目前只有 Mock 模型（application.yaml 的 chat.models；model=mock-fail 用来模拟“所有上游失败”→503）
- *   - 每次调用写 usage_log + 累加 api_key.used_tokens
- *   - 暂未实现：配额检查 402、限流 429、真实上游（后面再补）
+ * 调试台对话（契约 04-chat.md）。
+ *
+ * 一次对话的完整链路：
+ *   鉴权 401 → 校验 400 → 限流 429（Redis+Lua 令牌桶）→ 配额 402（总额度）
+ *   → 路由规划（按 priority 排降级链）→ 逐家尝试（熔断器 allow/onSuccess/onFailure）
+ *   → 提供方适配器（Mock / OpenAI 兼容）→ 记账（usage_log + used_tokens）
+ *
+ * 降级规则：
+ *   - 提供方异常 retryable=true（超时/429/5xx/连接失败）→ 换下一家
+ *   - retryable=false（400/401/403 参数或密钥问题）→ 直接失败，不浪费额度
+ *   - 熔断中的提供方直接跳过（fail fast）
+ *   - 流式：一旦已经向客户端吐出过内容（alreadyEmitted），不允许换模型，只能 error 终止
  */
 @Service
 public class ChatService {
-
-    private static final String PROVIDER = "mock";
-    /** 约定用它触发“所有模型提供方均调用失败”（503 / error 事件），方便测试 */
-    private static final String FAIL_MODEL = "mock-fail";
 
     private final ApiKeyService apiKeyService;
     private final UsageLogMapper usageLogMapper;
     private final ApiKeyMapper apiKeyMapper;
     private final ChatProperties chatProperties;
     private final TokenBucketRateLimiter rateLimiter;
+    private final DailyBudgetService dailyBudgetService;
+    private final ChatProviderRegistry providerRegistry;
+    private final RoutePlanner routePlanner;
+    private final ProviderCircuitBreaker circuitBreaker;
     private final Executor taskExecutor;
 
     public ChatService(ApiKeyService apiKeyService,
@@ -51,138 +71,222 @@ public class ChatService {
                        ApiKeyMapper apiKeyMapper,
                        ChatProperties chatProperties,
                        TokenBucketRateLimiter rateLimiter,
+                       DailyBudgetService dailyBudgetService,
+                       ChatProviderRegistry providerRegistry,
+                       RoutePlanner routePlanner,
+                       ProviderCircuitBreaker circuitBreaker,
                        @Qualifier("taskWorkerExecutor") Executor taskExecutor) {
         this.apiKeyService = apiKeyService;
         this.usageLogMapper = usageLogMapper;
         this.apiKeyMapper = apiKeyMapper;
         this.chatProperties = chatProperties;
         this.rateLimiter = rateLimiter;
+        this.dailyBudgetService = dailyBudgetService;
+        this.providerRegistry = providerRegistry;
+        this.routePlanner = routePlanner;
+        this.circuitBreaker = circuitBreaker;
         this.taskExecutor = taskExecutor;
     }
 
-    /** GET /api/v1/models：选项来自 application.yaml 的 chat.models，provider 固定 mock */
+    /** GET /api/v1/models：由已注册的提供方配置摊平而来 */
     public List<ModelOption> listModels(String apiKeyValue) {
         apiKeyService.authenticate(apiKeyValue);
-        return chatProperties.getModels().stream()
-                .map(name -> new ModelOption(name, PROVIDER))
-                .toList();
+        return providerRegistry.listModels();
     }
 
-    /** POST /api/v1/chat：普通对话，一次性返回 */
+    /** POST /api/v1/chat：普通对话（带降级链与熔断） */
     public ChatResponse chat(String apiKeyValue, ChatRequest request) {
         ApiKey key = apiKeyService.authenticate(apiKeyValue);
-        String userContent = validateAndGetPrompt(request);
-        String model = resolveModel(request.model());
-        checkAccess(key);   // 限流 429 → 配额 402
+        validateMessages(request);
+        List<RouteTarget> candidates = routePlanner.plan(request.model());
+        checkAccess(key);
 
         long start = System.currentTimeMillis();
+        long budgetMs = chatProperties.getRoute().getTotalBudgetMs();
+        int maxAttempts = Math.max(1, chatProperties.getRoute().getMaxAttempts());
         String requestId = newRequestId();
+        int attempts = 0;
+        boolean skipped = false;
+        List<String> errors = new ArrayList<>();
 
-        if (FAIL_MODEL.equals(model)) {
-            long latency = Math.max(1, System.currentTimeMillis() - start);
-            recordUsage(key.getId(), requestId, model, 0, 0, latency, false, "所有模型提供方均调用失败");
-            throw BizException.serviceUnavailable("所有模型提供方均调用失败");
+        for (RouteTarget target : candidates) {
+            if (attempts >= maxAttempts) {
+                break;
+            }
+            if (System.currentTimeMillis() - start > budgetMs) {
+                errors.add("总预算耗尽");
+                break;
+            }
+            String providerName = target.provider().name();
+            if (!circuitBreaker.allow(providerName)) {
+                skipped = true;
+                continue;
+            }
+            attempts++;
+            try {
+                ChatCompletion c = target.provider().complete(target.model(), request);
+                circuitBreaker.onSuccess(providerName);
+                long latency = Math.max(1, System.currentTimeMillis() - start);
+                TokenUsage usage = c.usage();
+                recordUsage(key.getId(), requestId, providerName, target.model(),
+                        usage.promptTokens(), usage.completionTokens(), latency, true, null);
+                boolean fallbackUsed = skipped || attempts > 1;
+                return new ChatResponse(requestId, c.content(), target.model(), providerName,
+                        usage, fallbackUsed, attempts, latency);
+            } catch (ProviderException e) {
+                circuitBreaker.onFailure(providerName);
+                errors.add(providerName + ": " + e.getMessage());
+                if (!e.isRetryable()) {
+                    break;   // 参数/密钥错：换一家也没用
+                }
+            } catch (Exception e) {
+                circuitBreaker.onFailure(providerName);
+                errors.add(providerName + ": " + e.getMessage());
+            }
         }
 
-        String reply = mockReply(model, userContent);
-        int promptTokens = estimateTokens(userContent);
-        int completionTokens = estimateTokens(reply);
         long latency = Math.max(1, System.currentTimeMillis() - start);
-
-        recordUsage(key.getId(), requestId, model, promptTokens, completionTokens, latency, true, null);
-
-        return new ChatResponse(
-                requestId,
-                reply,
-                model,
-                PROVIDER,
-                new TokenUsage(promptTokens, completionTokens, promptTokens + completionTokens),
-                false,
-                1,
-                latency
-        );
+        String model = request.model() == null ? "auto" : request.model();
+        recordUsage(key.getId(), requestId, "route", model, 0, 0, latency, false,
+                "所有模型提供方均调用失败");
+        throw BizException.serviceUnavailable("所有模型提供方均调用失败");
     }
 
-    /** POST /api/v1/chat/stream：流式对话，返回 SSE（delta... → done / error） */
+    /** POST /api/v1/chat/stream：流式对话（带降级链与熔断；已吐字后不降级） */
     public SseEmitter stream(String apiKeyValue, ChatRequest request) {
         ApiKey key = apiKeyService.authenticate(apiKeyValue);
-        String userContent = validateAndGetPrompt(request);
-        String model = resolveModel(request.model());
-        checkAccess(key);   // 限流 429 → 配额 402（在开始推流之前返回普通 JSON）
+        validateMessages(request);
+        List<RouteTarget> candidates = routePlanner.plan(request.model());
+        checkAccess(key);
 
-        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);   // 5 分钟超时
+        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);
         String requestId = newRequestId();
-        taskExecutor.execute(() -> runStream(emitter, key.getId(), requestId, model, userContent));
+        taskExecutor.execute(() -> runStream(emitter, key.getId(), requestId, candidates, request));
         return emitter;
     }
 
-    private void runStream(SseEmitter emitter, Long apiKeyId, String requestId, String model, String userContent) {
+    private void runStream(SseEmitter emitter, Long apiKeyId, String requestId,
+                           List<RouteTarget> candidates, ChatRequest request) {
         long start = System.currentTimeMillis();
-        int promptTokens = estimateTokens(userContent);
+        long budgetMs = chatProperties.getRoute().getTotalBudgetMs();
+        int maxAttempts = Math.max(1, chatProperties.getRoute().getMaxAttempts());
+        int attempts = 0;
+        boolean skipped = false;
+        List<String> errors = new ArrayList<>();
+        AtomicBoolean emitted = new AtomicBoolean(false);
+        AtomicInteger emittedChars = new AtomicInteger(0);
 
-        if (FAIL_MODEL.equals(model)) {
-            try {
-                emitter.send(SseEmitter.event().name("error")
-                        .data(Map.of("message", "所有模型提供方均调用失败", "alreadyEmitted", false),
-                                MediaType.APPLICATION_JSON));
-                emitter.complete();
-            } catch (Exception ignored) {
+        for (RouteTarget target : candidates) {
+            if (attempts >= maxAttempts) {
+                break;
             }
-            recordUsage(apiKeyId, requestId, model, 0, 0, Math.max(1, System.currentTimeMillis() - start),
-                    false, "所有模型提供方均调用失败");
-            return;
+            if (System.currentTimeMillis() - start > budgetMs) {
+                errors.add("总预算耗尽");
+                break;
+            }
+            String providerName = target.provider().name();
+            if (!circuitBreaker.allow(providerName)) {
+                skipped = true;
+                continue;
+            }
+            attempts++;
+            int attemptNo = attempts;
+            try {
+                ChatCompletion c = target.provider().stream(target.model(), request, chunk -> {
+                    emitted.set(true);
+                    emittedChars.addAndGet(chunk.length());
+                    try {
+                        emitter.send(SseEmitter.event().name("delta")
+                                .data(Map.of("text", chunk), MediaType.APPLICATION_JSON));
+                    } catch (IOException | IllegalStateException e) {
+                        throw new ClientAbortException(e);   // 客户端断开 → 打断上游流
+                    }
+                });
+                circuitBreaker.onSuccess(providerName);
+                TokenUsage usage = c.usage();
+                long latency = Math.max(1, System.currentTimeMillis() - start);
+                boolean fallbackUsed = skipped || attemptNo > 1;
+
+                Map<String, Object> done = new LinkedHashMap<>();
+                done.put("requestId", requestId);
+                done.put("provider", providerName);
+                done.put("model", target.model());
+                done.put("fallbackUsed", fallbackUsed);
+                done.put("attemptCount", attemptNo);
+                done.put("latencyMs", latency);
+                done.put("promptTokens", usage.promptTokens());
+                done.put("completionTokens", usage.completionTokens());
+                done.put("totalTokens", usage.totalTokens());
+
+                try {
+                    emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
+                    emitter.complete();
+                } catch (IOException | IllegalStateException e) {
+                    recordAbort(apiKeyId, requestId, providerName, target.model(), request, emittedChars.get(), start);
+                    return;
+                }
+                recordUsage(apiKeyId, requestId, providerName, target.model(),
+                        usage.promptTokens(), usage.completionTokens(), latency, true, null);
+                return;
+            } catch (ClientAbortException e) {
+                // 客户端断开：记录 CLIENT_ABORTED（已产生的 token 照实记）
+                recordAbort(apiKeyId, requestId, providerName, target.model(), request, emittedChars.get(), start);
+                try {
+                    emitter.complete();
+                } catch (Exception ignored) {
+                }
+                return;
+            } catch (ProviderException e) {
+                circuitBreaker.onFailure(providerName);
+                errors.add(providerName + ": " + e.getMessage());
+                if (emitted.get()) {
+                    // 已经吐过内容：不能降级换模型（上下文断裂），只能 error 终止
+                    sendError(emitter, "上游生成中断（已输出部分内容，无法降级）", true);
+                    recordUsage(apiKeyId, requestId, providerName, target.model(),
+                            ChatUtils.estimateTokens(ChatUtils.lastUserContent(request)),
+                            (emittedChars.get() + 1) / 2,
+                            Math.max(1, System.currentTimeMillis() - start), false, "上游生成中断");
+                    return;
+                }
+                if (!e.isRetryable()) {
+                    break;
+                }
+            } catch (Exception e) {
+                circuitBreaker.onFailure(providerName);
+                errors.add(providerName + ": " + e.getMessage());
+                if (emitted.get()) {
+                    sendError(emitter, "生成出错", true);
+                    return;
+                }
+            }
         }
 
-        String reply = mockReply(model, userContent);
-        StringBuilder emitted = new StringBuilder();
-        try {
-            // 每 2 个字符一块，60ms 一块（模拟打字机；让客户端有足够时间看到流式 & 测试中断）
-            for (int i = 0; i < reply.length(); i += 2) {
-                String chunk = reply.substring(i, Math.min(i + 2, reply.length()));
-                emitter.send(SseEmitter.event().name("delta")
-                        .data(Map.of("text", chunk), MediaType.APPLICATION_JSON));
-                emitted.append(chunk);
-                Thread.sleep(60);
-            }
-
-            int completionTokens = estimateTokens(emitted.toString());
-            long latency = Math.max(1, System.currentTimeMillis() - start);
-
-            Map<String, Object> done = new LinkedHashMap<>();
-            done.put("requestId", requestId);
-            done.put("provider", PROVIDER);
-            done.put("model", model);
-            done.put("fallbackUsed", false);
-            done.put("attemptCount", 1);
-            done.put("latencyMs", latency);
-            done.put("promptTokens", promptTokens);
-            done.put("completionTokens", completionTokens);
-            done.put("totalTokens", promptTokens + completionTokens);
-
-            emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
-            emitter.complete();
-            recordUsage(apiKeyId, requestId, model, promptTokens, completionTokens, latency, true, null);
-        } catch (IOException | IllegalStateException e) {
-            // 客户端断开（停止按钮 / 关页面）→ 记 CLIENT_ABORTED（已产生的 token 照实记）
-            int partial = estimateTokens(emitted.toString());
-            long latency = Math.max(1, System.currentTimeMillis() - start);
-            recordUsage(apiKeyId, requestId, model, promptTokens, partial, latency, false, "CLIENT_ABORTED");
-            try {
-                emitter.complete();
-            } catch (Exception ignored) {
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        String msg = "所有模型提供方均调用失败";
+        sendError(emitter, msg, emitted.get());
+        String model = request.model() == null ? "auto" : request.model();
+        recordUsage(apiKeyId, requestId, "route", model, 0, 0,
+                Math.max(1, System.currentTimeMillis() - start), false, msg);
     }
 
     // ===================== 辅助 =====================
 
-    /**
-     * 三道闸门的后两道（顺序：鉴权 401 → 校验 400 → 限流 429 → 配额 402）。
-     *   限流：每个密钥一个 Redis 令牌桶（容量 capacity，每秒补 refill）。
-     *   配额：usedTokens >= quotaTokens → 402 额度不足（请求被拒）。
-     */
+    private void validateMessages(ChatRequest request) {
+        if (request == null || request.messages() == null || request.messages().isEmpty()) {
+            throw BizException.badRequest("messages 不能为空");
+        }
+        boolean hasUser = false;
+        for (ChatMessage m : request.messages()) {
+            if (m != null && "user".equals(m.role()) && m.content() != null && !m.content().isBlank()) {
+                hasUser = true;
+                break;
+            }
+        }
+        if (!hasUser) {
+            throw BizException.badRequest("messages 中缺少用户消息");
+        }
+    }
+
+    /** 三道闸门的后两道（顺序：鉴权 401 → 校验 400 → 限流 429 → 配额 402） */
     private void checkAccess(ApiKey key) {
         if (!rateLimiter.tryAcquire(key.getId())) {
             throw BizException.rateLimited("请求过于频繁，请稍后重试");
@@ -192,49 +296,28 @@ public class ChatService {
         if (used >= quota) {
             throw BizException.quotaExceeded("额度不足");
         }
+        if (!dailyBudgetService.hasBudget(key.getId())) {
+            throw BizException.quotaExceeded("今日预算已用完");
+        }
     }
 
-    private String validateAndGetPrompt(ChatRequest request) {
-        if (request == null || request.messages() == null || request.messages().isEmpty()) {
-            throw BizException.badRequest("messages 不能为空");
+    private void sendError(SseEmitter emitter, String message, boolean alreadyEmitted) {
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("message", message);
+            data.put("alreadyEmitted", alreadyEmitted);
+            emitter.send(SseEmitter.event().name("error").data(data, MediaType.APPLICATION_JSON));
+            emitter.complete();
+        } catch (Exception ignored) {
         }
-        ChatMessage lastUser = null;
-        for (ChatMessage m : request.messages()) {
-            if (m != null && "user".equals(m.role())) {
-                lastUser = m;
-            }
-        }
-        if (lastUser == null || lastUser.content() == null || lastUser.content().isBlank()) {
-            throw BizException.badRequest("messages 中缺少用户消息");
-        }
-        return lastUser.content();
     }
 
-    private String resolveModel(String requested) {
-        List<String> models = chatProperties.getModels();
-        if (FAIL_MODEL.equals(requested)) {
-            return FAIL_MODEL;
-        }
-        if (requested == null || requested.isBlank()) {
-            return models.isEmpty() ? "mock-fast" : models.get(0);
-        }
-        if (!models.contains(requested)) {
-            throw BizException.badRequest("未知模型：" + requested);
-        }
-        return requested;
-    }
-
-    private String mockReply(String model, String content) {
-        return "【模拟回答 · " + model + "】针对「" + content
-                + "」：这是一段由 mock 模型生成的演示回复，用于跑通对话接口与记账流程。";
-    }
-
-    /** 粗估 token：中文约 2 字符 / token（最小 1） */
-    private int estimateTokens(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        return (text.length() + 1) / 2;
+    private void recordAbort(Long apiKeyId, String requestId, String providerName, String model,
+                             ChatRequest request, int emittedChars, long start) {
+        int prompt = ChatUtils.estimateTokens(ChatUtils.lastUserContent(request));
+        int completion = (emittedChars + 1) / 2;
+        long latency = Math.max(1, System.currentTimeMillis() - start);
+        recordUsage(apiKeyId, requestId, providerName, model, prompt, completion, latency, false, "CLIENT_ABORTED");
     }
 
     private String newRequestId() {
@@ -242,7 +325,7 @@ public class ChatService {
     }
 
     /** 写一条 usage_log + 累加该密钥的 used_tokens（total > 0 时） */
-    private void recordUsage(Long apiKeyId, String requestId, String model,
+    private void recordUsage(Long apiKeyId, String requestId, String providerName, String model,
                              int promptTokens, int completionTokens, long latencyMs,
                              boolean success, String errorMessage) {
         int total = promptTokens + completionTokens;
@@ -251,7 +334,7 @@ public class ChatService {
         UsageLog log = new UsageLog();
         log.setRequestId(requestId);
         log.setApiKeyId(apiKeyId);
-        log.setProviderName(PROVIDER);
+        log.setProviderName(providerName);
         log.setModel(model);
         log.setPromptTokens(promptTokens);
         log.setCompletionTokens(completionTokens);
@@ -265,6 +348,7 @@ public class ChatService {
 
         if (total > 0) {
             apiKeyMapper.addUsedTokens(apiKeyId, total, now);
+            dailyBudgetService.addUsage(apiKeyId, total);
         }
     }
 }

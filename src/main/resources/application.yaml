@@ -27,16 +27,52 @@ mybatis:
 admin:
   token: ${ADMIN_TOKEN:admin-dev-token}
 
-# 任务相关配置
+# 任务相关配置（两级状态机 + 租约/心跳）
 task:
-  # 卡住判定阈值（秒）：非终态任务超过这么久没更新 → 定时扫描把它置为 FAILED（默认 5 分钟）
-  stuck-timeout-seconds: ${TASK_STUCK_TIMEOUT_SECONDS:300}
+  # 租约时长（秒）：worker 必须在这段时间内续租，过期视为僵尸任务
+  lease-seconds: ${TASK_LEASE_SECONDS:6}
+  # 心跳间隔（毫秒）：每 2 秒给本实例正在跑的任务续租
+  heartbeat-interval-ms: ${TASK_HEARTBEAT_INTERVAL_MS:2000}
+  # 僵尸任务扫描间隔（毫秒）：租约过期 → 重新抢占并续跑（跳过已完成步骤）
+  recovery-scan-interval-ms: ${TASK_RECOVERY_SCAN_INTERVAL_MS:30000}
 
-# 调试台可用模型（GET /api/v1/models 的下拉选项，mock 提供方）
+# 调试台：模型提供方（priority 升序 = 主备顺序）+ 路由 / 熔断 / 超时预算
+# 超时分层（由内向外递增）：connect-timeout-ms（TCP 建连）< timeout-ms（单次调用）< route.total-budget-ms（整条链总预算）
 chat:
-  models:
-    - mock-fast
-    - mock-chat
+  providers:
+    - name: mock
+      type: mock
+      priority: 1
+      models:
+        - mock-fast
+        - mock-chat
+      connect-timeout-ms: 3000
+      timeout-ms: 30000
+    - name: mock-backup
+      type: mock
+      priority: 2
+      models:
+        - mock-lite
+      connect-timeout-ms: 3000
+      timeout-ms: 30000
+    # 真实厂商（OpenAI 兼容协议）：配了 LLM_API_KEY 环境变量才会启用，否则启动时自动跳过
+    - name: deepseek
+      type: openai-compatible
+      priority: 10
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com/v1}
+      api-key: ${LLM_API_KEY:}
+      models:
+        - deepseek-chat
+        - deepseek-reasoner
+      connect-timeout-ms: 3000
+      timeout-ms: 60000
+  route:
+    max-attempts: 3
+    failure-threshold: 3
+    cooldown-seconds: 30
+    total-budget-ms: 60000
+  # 每日预算硬上限（每个密钥、按 UTC 自然日重置；超过 → 402 今日预算已用完）
+  daily-budget-tokens: ${DAILY_BUDGET_TOKENS:100000}
 
 # 限流（Redis + Lua 令牌桶，按密钥分桶：capacity 突发上限，refill-per-second 每秒补充）
 ratelimit:
