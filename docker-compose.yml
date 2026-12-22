@@ -1,0 +1,31 @@
+# 一键启动开发用的 MySQL 8.4：
+#   docker compose up -d
+#
+# 说明：
+#   - 宿主机端口映射 3307 -> 容器 3306，与 application.yaml 默认连接串一致
+#   - 容器首次初始化时自动执行 docs/db/schema.sql（建表 + 种子数据）
+#   - 数据存在 mysql_data 卷里，再次 up 不会重复初始化
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: ai-intergration-mysql
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ai_intergration
+      MYSQL_USER: ai_intergration
+      MYSQL_PASSWORD: ai_intergration
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docs/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql_data:

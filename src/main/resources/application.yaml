@@ -1,3 +1,17 @@
 spring:
   application:
     name: ai-intergration-platform
+
+  # 数据源：MySQL（默认连接本机 3307 的 ai_intergration 库）
+  # 以下三项都可以用环境变量覆盖（不设置时使用冒号后的默认值）：
+  #   DB_URL / DB_USERNAME / DB_PASSWORD
+  datasource:
+    url: "${DB_URL:jdbc:mysql://localhost:3307/ai_intergration?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}"
+    username: ${DB_USERNAME:ai_intergration}
+    password: ${DB_PASSWORD:ai_intergration}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+# MyBatis：下划线列名 → 驼峰属性（display_name → displayName）
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true

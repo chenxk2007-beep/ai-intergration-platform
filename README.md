@@ -1,2 +1,100 @@
 # ai-intergration-platform
-这是一个新手全栈工程师的第一个项目，持续更新中.......
+
+一个从零开始搭建的 **AI 接入平台**（契约先行）：后端 Spring Boot + MyBatis + MySQL，前端（Vue3 + Vite + TS）待建。
+
+- [接口契约（docs/contract/README.md）](docs/contract/README.md) —— **v1.0**（00-common / 01-keys / 02-logs / 03-tasks / 04-chat 共 5 个模块全部已确认）
+- [数据库结构（docs/db/schema.sql）](docs/db/schema.sql)
+
+## 当前进度
+
+- ✅ 契约：5 个模块 v1.0（17 个接口）
+- ✅ 数据库：`api_key` 表 + 种子数据
+- ✅ 后端：密钥管理 4 个接口（`GET/POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/enabled`、`POST /api/v1/admin/keys/{id}/reset`）+ 全局异常处理 + 参数校验
+- ⏳ 待做：`usage_log`（调用日志）、任务状态机、调试台（chat/SSE）、前端 `web/`
+
+## 技术栈
+
+| 组件 | 版本 |
+| --- | --- |
+| JDK | 21 |
+| Spring Boot | 4.1.4 |
+| MyBatis | 4.1.0（spring-boot-starter） |
+| MySQL | 8.4 |
+| Maven | 3.9+ |
+
+## 目录结构
+
+```
+ai-intergration-platform/
+├─ src/main/java/org/example/aiintergrationplatform/
+│  ├─ common/       ApiResponse / BizException / GlobalExceptionHandler
+│  ├─ controller/   AdminKeyController
+│  ├─ service/      ApiKeyService
+│  ├─ mapper/       ApiKeyMapper（MyBatis 注解 SQL）
+│  ├─ entity/       ApiKey
+│  └─ dto/          ApiKeyView
+├─ src/main/resources/application.yaml
+├─ docs/contract/   接口契约（5 个模块）
+├─ docs/db/         schema.sql（建表 + 种子数据）
+├─ docker-compose.yml
+└─ pom.xml
+```
+
+## 快速开始
+
+### 方式 A：Docker Compose 一键起 MySQL（推荐）
+
+```bash
+docker compose up -d      # 起 MySQL 8.4（宿主机 3307），首次自动执行 docs/db/schema.sql
+mvn spring-boot:run       # 启动后端（默认 8080）
+curl http://localhost:8080/api/v1/admin/keys
+```
+
+### 方式 B：使用你自己的 MySQL
+
+1. 建库建账号并执行建表脚本：
+
+```sql
+CREATE DATABASE ai_intergration CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'ai_intergration'@'localhost' IDENTIFIED BY 'ai_intergration';
+GRANT ALL PRIVILEGES ON ai_intergration.* TO 'ai_intergration'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+```bash
+mysql -u ai_intergration -p ai_intergration < docs/db/schema.sql
+```
+
+> 如果库名、账号、端口不同，用环境变量覆盖即可（见下表），不用改代码。
+
+2. 启动项目：
+
+```bash
+mvn spring-boot:run
+```
+
+3. 验证：浏览器/Apifox 访问
+
+```
+GET http://localhost:8080/api/v1/admin/keys
+```
+
+应返回 `{"code":0,"message":"ok","data":[...]}`。
+
+### 默认演示数据
+
+- 种子密钥：`sk-4db5f72afd454ef8a1b2c3d4`（"演示密钥"，额度 1,000,000）
+
+## 配置项（环境变量可覆盖）
+
+| 环境变量 | 默认值 |
+| --- | --- |
+| `DB_URL` | `jdbc:mysql://localhost:3307/ai_intergration?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true` |
+| `DB_USERNAME` | `ai_intergration` |
+| `DB_PASSWORD` | `ai_intergration` |
+
+## 约定
+
+- 接口统一前缀 `/api/v1/`；管理端 `/api/v1/admin/**`；响应统一 `{code, message, data}`（见 [00-common.md](docs/contract/00-common.md)）
+- 所有时间字段为 ISO-8601 UTC（带 `Z`）
+- 数据库里的时间存 UTC（JDBC 连接时区设为 UTC）
