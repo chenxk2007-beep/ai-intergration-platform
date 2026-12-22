@@ -8,28 +8,36 @@ import org.example.aiintergrationplatform.domain.TaskStateMachine;
 import org.example.aiintergrationplatform.dto.StateHistoryView;
 import org.example.aiintergrationplatform.dto.TaskView;
 import org.example.aiintergrationplatform.entity.AiTask;
+import org.example.aiintergrationplatform.entity.AiTaskStep;
 import org.example.aiintergrationplatform.entity.ApiKey;
 import org.example.aiintergrationplatform.entity.TaskStateLog;
 import org.example.aiintergrationplatform.mapper.TaskMapper;
 import org.example.aiintergrationplatform.mapper.TaskStateLogMapper;
+import org.example.aiintergrationplatform.mapper.TaskStepMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 /**
- * 任务状态机业务逻辑（契约 03-tasks.md）。
+ * 任务编排（契约 03-tasks.md）：两级持久化状态机 + 断点续跑 + 心跳租约。
  *
- * 关键点：
- *   1. 状态只能通过 TaskStateMachine.next(from, event) 查表迁移（非法迁移抛异常 → 409）
- *   2. 每次迁移用“条件 UPDATE（WHERE state = fromState）”做 CAS，天然防并发（比如取消和 worker 抢）
- *   3. 每次迁移都写一条 task_state_log（行车记录仪）+ 推 SSE 事件
- *   4. 提交后丢线程池异步执行（runTask）
+ * 任务级：TaskStateMachine（8 状态 / 8 事件），ai_task.state + task_state_log 审计轨迹
+ * 步骤级：ai_task_step（generate / review / finalize），每步状态 + 产物实时落库
+ *
+ *   - 断点续跑：worker 从当前 state 重新进入循环，已 SUCCEEDED 的步骤直接读 output 跳过
+ *   - 并发防双跑：状态迁移用条件 UPDATE（WHERE state = fromState）CAS；租约 claimLease 也是 CAS
+ *   - 心跳租约：runTask 期间由 activeTasks + @Scheduled 每 2s 续租 lease_until；
+ *               进程挂了 → 心跳停 → 租约过期 → 定时扫描重新抢占并续跑（不是判失败）
  */
 @Service
 public class TaskService {
@@ -37,23 +45,29 @@ public class TaskService {
     /** 最大重试次数上限（已确认：不能超过 3 次） */
     private static final int MAX_RETRY = 3;
 
-    /** 卡住判定阈值（秒）：任务非终态且超过这么久没更新 → 判为卡住（默认 300 秒 = 5 分钟） */
-    @org.springframework.beans.factory.annotation.Value("${task.stuck-timeout-seconds:300}")
-    private long stuckTimeoutSeconds = 300;
+    /** 租约时长（秒）：默认 6 秒；心跳每 2 秒续一次 */
+    @Value("${task.lease-seconds:6}")
+    private long leaseSeconds = 6;
 
     private final TaskMapper taskMapper;
     private final TaskStateLogMapper stateLogMapper;
+    private final TaskStepMapper stepMapper;
     private final TaskEventHub eventHub;
     private final ApiKeyService apiKeyService;
     private final Executor taskExecutor;
 
+    /** 本实例正在跑的任务（心跳只给它们续租） */
+    private final Set<String> activeTasks = ConcurrentHashMap.newKeySet();
+
     public TaskService(TaskMapper taskMapper,
                        TaskStateLogMapper stateLogMapper,
+                       TaskStepMapper stepMapper,
                        TaskEventHub eventHub,
                        ApiKeyService apiKeyService,
                        @Qualifier("taskWorkerExecutor") Executor taskExecutor) {
         this.taskMapper = taskMapper;
         this.stateLogMapper = stateLogMapper;
+        this.stepMapper = stepMapper;
         this.eventHub = eventHub;
         this.apiKeyService = apiKeyService;
         this.taskExecutor = taskExecutor;
@@ -89,7 +103,14 @@ public class TaskService {
         insertLog(task.getTaskId(), null, TaskState.CREATED.name(), "CREATE",
                 "任务已创建：" + trimmed, now);
 
-        // 后台异步执行状态机
+        // 两级状态机：为任务创建步骤行（步骤级状态机）
+        insertStep(task.getTaskId(), 1, "generate", now);
+        insertStep(task.getTaskId(), 2, "review", now);
+        insertStep(task.getTaskId(), 3, "finalize", now);
+
+        // 先抢占租约，再异步执行
+        taskMapper.claimLease(task.getTaskId(), now.plusSeconds(leaseSeconds), now);
+
         String taskId = task.getTaskId();
         taskExecutor.execute(() -> runTask(taskId));
 
@@ -157,6 +178,53 @@ public class TaskService {
         return historyOf(taskId);
     }
 
+    /** 管理员看某任务的步骤（两级状态机的步骤级）——排查“卡在哪一步”用 */
+    public List<AiTaskStep> stepsAdmin(String taskId) {
+        requireTask(taskId);
+        return stepMapper.selectByTaskId(taskId);
+    }
+
+    // ===================== 心跳 / 租约回收 =====================
+
+    /** 心跳：每 2 秒给本实例正在跑的任务续租（进程挂了 → 心跳停 → 租约过期 → 被扫描到） */
+    @Scheduled(fixedDelayString = "${task.heartbeat-interval-ms:2000}")
+    public void heartbeat() {
+        if (activeTasks.isEmpty()) {
+            return;
+        }
+        LocalDateTime leaseUntil = LocalDateTime.now(ZoneOffset.UTC).plusSeconds(leaseSeconds);
+        for (String taskId : activeTasks) {
+            try {
+                taskMapper.renewLease(taskId, leaseUntil);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /**
+     * 租约过期任务回收（定时器扫描）：
+     *   非终态 且 租约不存在/已过期 → claimLease（CAS，只有一个实例抢到）→ 重新调度 runTask（断点续跑）
+     */
+    public int recoverStuckTasks() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime leaseUntil = now.plusSeconds(leaseSeconds);
+        List<AiTask> stuck = taskMapper.selectStuck(now);
+        int resumed = 0;
+        for (AiTask task : stuck) {
+            TaskState st = TaskState.parse(task.getState());
+            if (st == null || st.isTerminal()) {
+                continue;
+            }
+            int claimed = taskMapper.claimLease(task.getTaskId(), leaseUntil, now);
+            if (claimed == 1) {
+                String taskId = task.getTaskId();
+                taskExecutor.execute(() -> runTask(taskId));
+                resumed++;
+            }
+        }
+        return resumed;
+    }
+
     // ===================== 内部工具 =====================
 
     private AiTask requireTask(String taskId) {
@@ -221,6 +289,55 @@ public class TaskService {
         stateLogMapper.insert(log);
     }
 
+    private void insertStep(String taskId, int seq, String stepName, LocalDateTime now) {
+        AiTaskStep s = new AiTaskStep();
+        s.setTaskId(taskId);
+        s.setSeq(seq);
+        s.setStepName(stepName);
+        s.setStatus("PENDING");
+        s.setAttempt(0);
+        s.setUpdatedAt(now);
+        stepMapper.insert(s);
+    }
+
+    private AiTaskStep getStep(String taskId, String stepName) {
+        for (AiTaskStep s : stepMapper.selectByTaskId(taskId)) {
+            if (stepName.equals(s.getStepName())) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private void markStepRunning(String taskId, String stepName) {
+        AiTaskStep s = getStep(taskId, stepName);
+        if (s == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        s.setStatus("RUNNING");
+        s.setAttempt((s.getAttempt() == null ? 0 : s.getAttempt()) + 1);
+        s.setStartedAt(now);
+        s.setFinishedAt(null);
+        s.setError(null);
+        s.setUpdatedAt(now);
+        stepMapper.update(s);
+    }
+
+    private void markStepSucceeded(String taskId, String stepName, String output) {
+        AiTaskStep s = getStep(taskId, stepName);
+        if (s == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        s.setStatus("SUCCEEDED");
+        s.setOutput(output);
+        s.setFinishedAt(now);
+        s.setUpdatedAt(now);
+        s.setError(null);
+        stepMapper.update(s);
+    }
+
     /**
      * 状态机走一步：
      *   查表（from + event -> to）→ 条件 UPDATE（CAS）→ 写 state_log → 推 SSE 事件
@@ -258,9 +375,10 @@ public class TaskService {
         return true;
     }
 
-    // ===================== 后台执行：模拟生成/审查，推进状态机 =====================
+    // ===================== 后台执行：步骤级状态机推进（断点续跑） =====================
 
     private void runTask(String taskId) {
+        activeTasks.add(taskId);
         try {
             while (true) {
                 AiTask task = taskMapper.selectByTaskId(taskId);
@@ -274,35 +392,50 @@ public class TaskService {
 
                 switch (state) {
                     case CREATED -> {
-                        // CREATED --START--> GENERATING
                         if (!transition(task, TaskEvent.START, "开始处理", null)) return;
                     }
                     case GENERATING -> {
-                        sleep(300);
-                        String draft = mockGenerate(task.getGoal());
-                        // GENERATING --GENERATED--> REVIEWING
+                        AiTaskStep step = getStep(taskId, "generate");
+                        String draft;
+                        if (step != null && "SUCCEEDED".equals(step.getStatus()) && step.getOutput() != null) {
+                            // 断点续跑：这一步已经成功过 → 直接用落库的产物，不重算
+                            draft = step.getOutput();
+                        } else {
+                            markStepRunning(taskId, "generate");
+                            sleep(300);
+                            draft = mockGenerate(task.getGoal());
+                            markStepSucceeded(taskId, "generate", draft);
+                        }
                         if (!transition(task, TaskEvent.GENERATED, "初稿生成完成",
                                 t -> t.setDraftContent(draft))) return;
                     }
                     case REVIEWING -> {
-                        sleep(200);
-                        ReviewResult review = mockReview(task.getGoal(), task.getDraftContent());
+                        AiTaskStep step = getStep(taskId, "review");
+                        ReviewResult review;
+                        if (step != null && "SUCCEEDED".equals(step.getStatus()) && step.getOutput() != null) {
+                            // 断点续跑：审查步骤已完成 → 读库里的结论
+                            review = parseReviewOutput(step.getOutput());
+                        } else {
+                            markStepRunning(taskId, "review");
+                            sleep(200);
+                            review = mockReview(task.getGoal(), task.getDraftContent());
+                            markStepSucceeded(taskId, "review",
+                                    (review.passed() ? "PASS" : "REJECT") + "|" + review.comment());
+                        }
                         if (review.passed()) {
-                            // REVIEWING --REVIEW_PASS--> FINALIZING
                             if (!transition(task, TaskEvent.REVIEW_PASS, "审查通过：" + review.comment(),
                                     t -> t.setLastReviewComment(review.comment()))) return;
                         } else if (task.getRetryCount() < task.getMaxRetry()) {
-                            // 审查不通过：REVIEWING --REVIEW_REJECT--> RETRYING
                             if (!transition(task, TaskEvent.REVIEW_REJECT, "审查不通过：" + review.comment(),
                                     t -> t.setLastReviewComment(review.comment()))) return;
-                            // 重新读一遍（此时 state=RETRYING），RETRYING --RETRY--> GENERATING，重写次数 +1
                             AiTask retryTask = taskMapper.selectByTaskId(taskId);
                             if (retryTask == null) return;
                             int nextRetry = retryTask.getRetryCount() + 1;
+                            // 重写：把 generate / review 两个步骤重置为 PENDING，下一轮重新执行
+                            stepMapper.resetGenerateAndReview(taskId, LocalDateTime.now(ZoneOffset.UTC));
                             if (!transition(retryTask, TaskEvent.RETRY, "第 " + nextRetry + " 次重写",
                                     t -> t.setRetryCount(nextRetry))) return;
                         } else {
-                            // 重写次数用尽：REVIEWING --FAIL--> FAILED
                             String msg = "重写 " + task.getMaxRetry() + " 次后仍未通过审查：" + review.comment();
                             if (!transition(task, TaskEvent.FAIL, "重写次数用尽，任务失败",
                                     t -> {
@@ -312,13 +445,23 @@ public class TaskService {
                         }
                     }
                     case FINALIZING -> {
-                        // FINALIZING --FINALIZE--> COMPLETED（定稿 = 初稿）
+                        AiTaskStep step = getStep(taskId, "finalize");
+                        if (step == null || !"SUCCEEDED".equals(step.getStatus())) {
+                            markStepRunning(taskId, "finalize");
+                            markStepSucceeded(taskId, "finalize", task.getDraftContent());
+                        }
                         if (!transition(task, TaskEvent.FINALIZE, "定稿完成",
                                 t -> t.setFinalContent(t.getDraftContent()))) return;
                     }
                     default -> {
                         return;
                     }
+                }
+
+                // 每完成一步续一次租（另外心跳每 2 秒也会续）
+                try {
+                    taskMapper.renewLease(taskId, LocalDateTime.now(ZoneOffset.UTC).plusSeconds(leaseSeconds));
+                } catch (Exception ignored) {
                 }
             }
         } catch (Exception e) {
@@ -332,21 +475,16 @@ public class TaskService {
                 }
             } catch (Exception ignored) {
             }
+        } finally {
+            activeTasks.remove(taskId);
         }
     }
 
-    /** 模拟生成：没接真模型前先用固定模板 */
     private String mockGenerate(String goal) {
         return "【模拟草稿】针对任务「" + goal + "」生成的初稿："
                 + "这是一段用于演示任务状态机的模拟内容。".repeat(2);
     }
 
-    /**
-     * 模拟审查（已确认的规则）：
-     *   - goal 里含「驳回」→ 不通过（方便演示重试回环）
-     *   - 草稿太短 → 不通过
-     *   - 其它 → 通过
-     */
     private ReviewResult mockReview(String goal, String draft) {
         if (goal != null && goal.contains("驳回")) {
             return new ReviewResult(false, "模拟审查不通过（任务目标含「驳回」）");
@@ -357,43 +495,11 @@ public class TaskService {
         return new ReviewResult(true, "内容符合要求");
     }
 
-    /**
-     * 卡住任务回收（定时器每 30 秒调一次）：
-     *   非终态 + updated_at 早于 now(UTC) - stuckTimeoutSeconds → 置 FAILED + 写日志 + 推 SSE done
-     * CREATED 状态按状态机不能直接 FAIL：先补一个 START 到 GENERATING 再 FAIL。
-     */
-    public int recoverStuckTasks() {
-        LocalDateTime threshold = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(stuckTimeoutSeconds);
-        List<AiTask> stuck = taskMapper.selectStuck(threshold);
-        int recovered = 0;
-        for (AiTask task : stuck) {
-            TaskState st = TaskState.parse(task.getState());
-            if (st == null || st.isTerminal()) {
-                continue;
-            }
-            if (!TaskStateMachine.canFire(st, TaskEvent.FAIL)) {
-                if (st == TaskState.CREATED && TaskStateMachine.canFire(st, TaskEvent.START)) {
-                    if (!transition(task, TaskEvent.START, "恢复扫描：开始处理", null)) {
-                        continue;
-                    }
-                    task = taskMapper.selectByTaskId(task.getTaskId());
-                    if (task == null) {
-                        continue;
-                    }
-                    st = TaskState.parse(task.getState());
-                    if (st == null || !TaskStateMachine.canFire(st, TaskEvent.FAIL)) {
-                        continue;
-                    }
-                } else {
-                    continue;
-                }
-            }
-            String msg = "任务长时间未更新，已判定卡住并终止";
-            if (transition(task, TaskEvent.FAIL, "卡住回收：" + msg, t -> t.setLastError(msg))) {
-                recovered++;
-            }
-        }
-        return recovered;
+    private ReviewResult parseReviewOutput(String output) {
+        boolean passed = output.startsWith("PASS");
+        int idx = output.indexOf('|');
+        String comment = idx >= 0 ? output.substring(idx + 1) : "";
+        return new ReviewResult(passed, comment);
     }
 
     private void sleep(long ms) {

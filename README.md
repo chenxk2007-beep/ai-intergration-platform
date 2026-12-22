@@ -8,14 +8,17 @@
 ## 当前进度
 
 - ✅ 契约：5 个模块 v1.0（17 个接口）
-- ✅ 数据库：`api_key` / `usage_log` / `ai_task` / `task_state_log` 四张表 + 种子数据
+- ✅ 数据库：`api_key` / `usage_log` / `ai_task` / `ai_task_step` / `task_state_log` 五张表 + 种子数据
 - ✅ 后端：密钥管理 4 个接口（`GET/POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/enabled`、`POST /api/v1/admin/keys/{id}/reset`）+ 全局异常处理 + 参数校验
 - ✅ 后端：调用日志 `GET /api/v1/admin/logs`（分页 + provider / success / apiKeyId / startTime / endTime 筛选）
 - ✅ 后端：任务状态机（03-tasks）：提交 / 列表 / 详情 / 历史 / SSE 订阅 / 取消 + 管理端 3 个接口（Mock 生成与审查，maxRetry=3）
-- ✅ 后端：管理接口鉴权（`X-Admin-Token` 静态 Token）+ 卡住任务回收（每 30s 扫描、5 分钟未更新判 FAILED）
-- ✅ 后端：调试台 04-chat 最小实现（`/api/v1/models`、`/api/v1/chat`、`/api/v1/chat/stream` SSE、mock-fail、usage_log 记账、CLIENT_ABORTED）
-- ✅ 后端：限流（Redis+Lua 分布式令牌桶，按密钥分桶：capacity=20 / refill=5/s）+ 配额检查（usedTokens >= quotaTokens → 402）
-- ⏳ 待做：真实模型上游 / 前端 `web/`
+- ✅ 后端：管理接口鉴权（`X-Admin-Token` 静态 Token）
+- ✅ 后端：调试台 04-chat（`/api/v1/models`、`/api/v1/chat`、`/api/v1/chat/stream` SSE、usage_log 记账、CLIENT_ABORTED）
+- ✅ 后端：多厂商适配（`ChatProvider` 抽象 + Mock + OpenAI 兼容适配器；分层超时 connect < 单次 < 总预算；错误分类 retryable）
+- ✅ 后端：主备降级链 + 熔断（Redis 共享：连续失败 3 次 → 熔断 30s → 半开单探测恢复）
+- ✅ 后端：限流（Redis+Lua 令牌桶 20/5s）+ 配额（总额度 402）+ 每日预算硬上限（按天 Redis 计数，402 今日预算已用完）
+- ✅ 后端：任务两级状态机（`ai_task_step` 步骤表）+ 断点续跑（跳过已 SUCCEEDED 步骤）+ 心跳租约（lease_until 6s / 2s 心跳 / 过期重新调度）
+- ⏳ 待做：前端 `web/`
 
 ## 技术栈
 
@@ -106,6 +109,10 @@ GET http://localhost:8080/api/v1/admin/keys
 | `REDIS_PORT` | `6379` |
 | `RATELIMIT_CAPACITY` | `20` |
 | `RATELIMIT_REFILL_PER_SECOND` | `5` |
+| `LLM_API_KEY` | （空；不配则不启用 deepseek 提供方） |
+| `LLM_BASE_URL` | `https://api.deepseek.com/v1` |
+| `DAILY_BUDGET_TOKENS` | `100000` |
+| `TASK_LEASE_SECONDS` | `6` |
 
 ## 约定
 

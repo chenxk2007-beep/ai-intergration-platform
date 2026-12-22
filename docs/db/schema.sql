@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS ai_task
     last_review_comment VARCHAR(500)  NULL COMMENT '最近一次审查意见',
     created_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间（UTC）',
     updated_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '最近更新时间（UTC）',
+    lease_until         DATETIME(6)   NULL COMMENT '租约到期时间（UTC）：worker 心跳续租，过期视为僵尸任务',
     PRIMARY KEY (id),
     UNIQUE KEY uk_ai_task_task_id (task_id),
     KEY idx_ai_task_state (state),
@@ -102,3 +103,28 @@ CREATE TABLE IF NOT EXISTS task_state_log
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci COMMENT = '任务状态流转日志表';
+
+-- =============================================================
+-- 表 5：ai_task_step（任务步骤表）—— 两级状态机的“步骤级”
+-- 每步状态 + 文本产物实时落库 → 断点续跑（已 SUCCEEDED 的步骤跳过）
+-- =============================================================
+
+CREATE TABLE IF NOT EXISTS ai_task_step
+(
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    task_id     VARCHAR(64)  NOT NULL COMMENT '任务编号',
+    seq         INT          NOT NULL COMMENT '步骤顺序（1,2,3...）',
+    step_name   VARCHAR(32)  NOT NULL COMMENT '步骤名（generate / review / finalize）',
+    status      VARCHAR(16)  NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING / RUNNING / SUCCEEDED / FAILED',
+    attempt     INT          NOT NULL DEFAULT 0 COMMENT '本步骤已执行次数',
+    output      TEXT         NULL COMMENT '步骤产物（落库，续跑时直接读）',
+    error       VARCHAR(500) NULL COMMENT '失败原因摘要',
+    started_at  DATETIME(6)  NULL COMMENT '本次开始时间（UTC）',
+    finished_at DATETIME(6)  NULL COMMENT '本次完成时间（UTC）',
+    updated_at  DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '更新时间（UTC）',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_task_step (task_id, step_name),
+    KEY idx_task_step_task (task_id, seq)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci COMMENT = '任务步骤表（步骤级状态机）';

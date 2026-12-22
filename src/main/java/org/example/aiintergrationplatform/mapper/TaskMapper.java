@@ -25,7 +25,7 @@ public interface TaskMapper {
 
     @Select("""
             SELECT id, task_id, api_key_id, goal, state, retry_count, max_retry,
-                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at
+                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at, lease_until
             FROM ai_task
             WHERE task_id = #{taskId}
             """)
@@ -52,7 +52,7 @@ public interface TaskMapper {
     @Select("""
             <script>
             SELECT id, task_id, api_key_id, goal, state, retry_count, max_retry,
-                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at
+                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at, lease_until
             FROM ai_task
             <where>
                 <if test="apiKeyId != null"> AND api_key_id = #{apiKeyId} </if>
@@ -79,15 +79,34 @@ public interface TaskMapper {
             """)
     long count(@Param("apiKeyId") Long apiKeyId, @Param("state") String state);
 
-    /** 卡住任务回收用：非终态 + updated_at 早于阈值（阈值由调用方按 UTC 算好传入） */
+    /** 租约过期（僵尸）任务：非终态 且 租约不存在或已过期（now 由调用方按 UTC 算好传入） */
     @Select("""
             SELECT id, task_id, api_key_id, goal, state, retry_count, max_retry,
-                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at
+                   draft_content, final_content, last_error, last_review_comment, created_at, updated_at, lease_until
             FROM ai_task
             WHERE state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
-              AND updated_at < #{threshold}
+              AND (lease_until IS NULL OR lease_until < #{now})
             ORDER BY id ASC
             LIMIT 50
             """)
-    List<AiTask> selectStuck(@Param("threshold") java.time.LocalDateTime threshold);
+    List<AiTask> selectStuck(@Param("now") java.time.LocalDateTime now);
+
+    /** 抢占租约（CAS）：只有租约不存在 / 已过期才成功；返回 1 = 抢到（防并发双跑） */
+    @Update("""
+            UPDATE ai_task SET lease_until = #{leaseUntil}
+            WHERE task_id = #{taskId}
+              AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
+              AND (lease_until IS NULL OR lease_until < #{now})
+            """)
+    int claimLease(@Param("taskId") String taskId,
+                   @Param("leaseUntil") java.time.LocalDateTime leaseUntil,
+                   @Param("now") java.time.LocalDateTime now);
+
+    /** 心跳续租 */
+    @Update("""
+            UPDATE ai_task SET lease_until = #{leaseUntil}
+            WHERE task_id = #{taskId}
+              AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
+            """)
+    int renewLease(@Param("taskId") String taskId, @Param("leaseUntil") java.time.LocalDateTime leaseUntil);
 }

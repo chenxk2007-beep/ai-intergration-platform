@@ -47,4 +47,7 @@ public class AiTask {
 
     /** 最近更新时间（UTC） */
     private LocalDateTime updatedAt;
+
+    /** 租约到期时间（UTC）：worker 心跳续租，过期视为僵尸任务 */
+    private LocalDateTime leaseUntil;
 }

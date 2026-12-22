@@ -21,11 +21,11 @@ public class TaskRecoveryScheduler {
         this.taskService = taskService;
     }
 
-    @Scheduled(fixedDelay = 30_000)
+    @Scheduled(fixedDelayString = "${task.recovery-scan-interval-ms:30000}")
     public void scan() {
         int recovered = taskService.recoverStuckTasks();
         if (recovered > 0) {
-            log.warn("卡住任务回收：{} 个长时间未更新的任务被置为 FAILED", recovered);
+            log.warn("租约过期任务重新调度（断点续跑）：{} 个", recovered);
         }
     }
 }

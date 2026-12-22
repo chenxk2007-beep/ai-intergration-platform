@@ -216,7 +216,7 @@
 | 1 | `/api/v1/admin/**` 管理员鉴权 | ✅ 已实现（2026-12-22）：X-Admin-Token 静态 Token |
 | 2 | 任务归属校验 | ✅ 已实现（2026-12-22）：越权查/订阅 → 404 |
 | 3 | SSE 实现 | ✅ 已实现（2026-12-22）：`SseEmitter`（30min 超时）、10s 心跳、终态推 done 后关闭 |
-| 4 | 卡住任务回收 | ✅ 已实现（2026-12-22）：每 30s 扫描；非终态且 updated_at 超 5 分钟未更新 → FAILED（阈值 `task.stuck-timeout-seconds`） |
+| 4 | 僵尸任务回收 + 断点续跑 | ✅ 已实现（2026-12-22）：步骤表 `ai_task_step`；心跳租约 `lease_until`（6s，每 2s 续租）；租约过期 → claimLease CAS 重新调度续跑（跳过已 SUCCEEDED 步骤） |
 | 5 | `lastError` 脱敏 | 同 02-logs 的 `errorMessage`：只放摘要，不暴露原始异常 |
 | 6 | 状态迁移表 | 已确认：REVIEWING / FINALIZING 不可取消 |
 
@@ -237,3 +237,6 @@
 | 11 | 管理员任务接口 `/api/v1/admin/tasks/**` | 已确认：管理员看全部任务，普通用户只能看自己的 |
 | 12 | `TaskView` 增加 `apiKeyId` 字段 | 管理员视图要显示“谁的任务” |
 | 13 | `maxRetry` 默认 3（上限 3） | 已确认：最大重试次数不能超过 3 次 |
+| 14 | 两级状态机：任务级（8 状态）+ 步骤级 `ai_task_step`（generate / review / finalize） | 每步状态与文本产物实时落库 |
+| 15 | 断点续跑：已 SUCCEEDED 的步骤直接读 output 跳过；重写时重置 generate/review 为 PENDING | 进程重启后不重算已完成的调用（省重跑成本） |
+| 16 | 心跳租约 + CAS 抢占：`lease_until` 6s、心跳 2s；过期任务 `claimLease`（WHERE 租约过期）只有一个实例抢到 | 杜绝并发双跑；僵尸任务自动接管续跑 |
