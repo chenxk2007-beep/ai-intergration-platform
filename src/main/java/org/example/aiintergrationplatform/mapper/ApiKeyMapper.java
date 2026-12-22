@@ -60,6 +60,16 @@ public interface ApiKeyMapper {
     int resetUsedTokens(@Param("id") Long id,
                         @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** 记账：累加已用 token（chat 模块用） */
+    @Update("""
+            UPDATE api_key
+            SET used_tokens = used_tokens + #{tokens}, updated_at = #{updatedAt}
+            WHERE id = #{id}
+            """)
+    int addUsedTokens(@Param("id") Long id,
+                      @Param("tokens") long tokens,
+                      @Param("updatedAt") LocalDateTime updatedAt);
+
     /** 按 key_value 查密钥（鉴权用） */
     @Select("""
             SELECT id, key_value, display_name, enabled, quota_tokens, used_tokens, created_at, updated_at

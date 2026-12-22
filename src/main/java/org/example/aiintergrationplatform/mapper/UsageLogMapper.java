@@ -1,6 +1,8 @@
 package org.example.aiintergrationplatform.mapper;
 
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.example.aiintergrationplatform.entity.UsageLog;
@@ -63,4 +65,16 @@ public interface UsageLogMapper {
                               @Param("endTime") LocalDateTime endTime,
                               @Param("limit") int limit,
                               @Param("offset") long offset);
+
+    /** 新增一条调用日志（chat 模块用） */
+    @Insert("""
+            INSERT INTO usage_log (request_id, api_key_id, provider_name, model,
+                                   prompt_tokens, completion_tokens, total_tokens,
+                                   latency_ms, success, fallback_used, error_message, created_at)
+            VALUES (#{requestId}, #{apiKeyId}, #{providerName}, #{model},
+                    #{promptTokens}, #{completionTokens}, #{totalTokens},
+                    #{latencyMs}, #{success}, #{fallbackUsed}, #{errorMessage,jdbcType=VARCHAR}, #{createdAt})
+            """)
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insert(UsageLog log);
 }

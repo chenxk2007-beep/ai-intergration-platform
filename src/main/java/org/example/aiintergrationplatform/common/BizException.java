@@ -47,4 +47,9 @@ public class BizException extends RuntimeException {
     public static BizException conflict(String message) {
         return new BizException(409, message);
     }
+
+    /** 服务不可用（503）：如所有模型提供方都调用失败 */
+    public static BizException serviceUnavailable(String message) {
+        return new BizException(503, message);
+    }
 }

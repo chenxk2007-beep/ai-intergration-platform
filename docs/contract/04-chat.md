@@ -171,12 +171,12 @@ data: {"requestId":"req-7f3a9c01d2e4b5a6","provider":"deepseek","model":"deepsee
 
 | # | 事项 | 说明 |
 | --- | --- | --- |
-| 1 | 模型列表接口实现 | 已确认新增 `GET /api/v1/models`（见 2.3）：从已配置的 providers.models 汇总返回 |
-| 2 | 客户端中断记录 | `CLIENT_ABORTED` 写 `usage_log`；停止向上游生成（断开上游连接） |
-| 3 | 流式 usage | 请求上游时开 `stream_options.include_usage: true` 拿真实用量；拿不到再估算并打标 |
+| 1 | 模型列表接口实现 | ✅ 已实现（2026-12-22）：`GET /api/v1/models` 返回 application.yaml 的 `chat.models`（mock 模型） |
+| 2 | 客户端中断记录 | ✅ 已实现（2026-12-22）：发送失败 → `CLIENT_ABORTED` 写 `usage_log`（已产生的 token 照实记） |
+| 3 | 流式 usage | 目前 Mock 用估算（字符数/2）；接真实上游时再开 `stream_options.include_usage` |
 | 4 | 错误信息脱敏 | `error.message` 同 02-logs：只放摘要，不暴露原始异常/上游报文 |
 | 5 | 降级/重试逻辑 | 未吐字前允许换 provider；`alreadyEmitted=true` 后只能终止 |
-| 6 | 额度/限流检查 | 同普通对话：在流开始前做三道闸门（鉴权/限流/配额），失败走普通 JSON 响应 |
+| 6 | 额度/限流检查 | ⏳ 待做（下一模块）：402 配额检查、429 限流；流开始前返回普通 JSON |
 
 ## 5. 决策记录
 

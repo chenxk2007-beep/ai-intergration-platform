@@ -8,11 +8,13 @@
 ## 当前进度
 
 - ✅ 契约：5 个模块 v1.0（17 个接口）
-- ✅ 数据库：`api_key` 表 + `usage_log` 表 + 种子数据
+- ✅ 数据库：`api_key` / `usage_log` / `ai_task` / `task_state_log` 四张表 + 种子数据
 - ✅ 后端：密钥管理 4 个接口（`GET/POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/enabled`、`POST /api/v1/admin/keys/{id}/reset`）+ 全局异常处理 + 参数校验
 - ✅ 后端：调用日志 `GET /api/v1/admin/logs`（分页 + provider / success / apiKeyId / startTime / endTime 筛选）
 - ✅ 后端：任务状态机（03-tasks）：提交 / 列表 / 详情 / 历史 / SSE 订阅 / 取消 + 管理端 3 个接口（Mock 生成与审查，maxRetry=3）
-- ⏳ 待做：调试台（04-chat）、前端 `web/`
+- ✅ 后端：管理接口鉴权（`X-Admin-Token` 静态 Token）+ 卡住任务回收（每 30s 扫描、5 分钟未更新判 FAILED）
+- ✅ 后端：调试台 04-chat 最小实现（`/api/v1/models`、`/api/v1/chat`、`/api/v1/chat/stream` SSE、mock-fail、usage_log 记账、CLIENT_ABORTED）
+- ⏳ 待做：限流（429）/ 配额检查（402）/ 真实模型上游 / 前端 `web/`
 
 ## 技术栈
 
@@ -96,6 +98,7 @@ GET http://localhost:8080/api/v1/admin/keys
 | `DB_URL` | `jdbc:mysql://localhost:3307/ai_intergration?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true` |
 | `DB_USERNAME` | `ai_intergration` |
 | `DB_PASSWORD` | `ai_intergration` |
+| `ADMIN_TOKEN` | `admin-dev-token` |
 
 ## 约定
 
