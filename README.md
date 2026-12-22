@@ -40,17 +40,23 @@
 ai-intergration-platform/
 ├─ src/main/java/org/example/aiintergrationplatform/
 │  ├─ common/       ApiResponse / PageResult / BizException / GlobalExceptionHandler
-│  ├─ config/       AsyncConfig（线程池 + @EnableScheduling）
+│  ├─ config/       AsyncConfig / WebConfig / AdminAuthInterceptor / RabbitConfig / ChatProperties
 │  ├─ domain/       TaskState / TaskEvent / TaskStateMachine / 非法迁移异常
-│  ├─ controller/   AdminKeyController / AdminLogController / TaskController / AdminTaskController
-│  ├─ service/      ApiKeyService / UsageLogService / TaskService / TaskEventHub(SSE)
-│  ├─ mapper/       ApiKeyMapper / UsageLogMapper / TaskMapper / TaskStateLogMapper
-│  ├─ entity/       ApiKey / UsageLog / AiTask / TaskStateLog
-│  └─ dto/          ApiKeyView / UsageLogView / TaskView / StateHistoryView / SubmitTaskRequest
+│  ├─ provider/     ChatProvider + Mock + OpenAiCompatible + SpringAiChatProvider + Registry
+│  ├─ route/        RoutePlanner（降级链）/ ProviderCircuitBreaker（熔断）
+│  ├─ ratelimit/    TokenBucketRateLimiter（Redis+Lua 令牌桶）/ DailyBudgetService（每日预算）
+│  ├─ messaging/    TaskMessagePublisher / TaskMessageConsumer（RabbitMQ 高可靠投递）
+│  ├─ controller/   AdminKey / AdminLog / Task / AdminTask / Chat Controller
+│  ├─ service/      ApiKeyService / UsageLogService / TaskService / TaskEventHub / ChatService
+│  ├─ mapper/       MyBatis-Plus Mapper（5 张表）
+│  ├─ entity/       ApiKey / UsageLog / AiTask / AiTaskStep / TaskStateLog
+│  └─ dto/          ApiKeyView / UsageLogView / TaskView / StateHistoryView / Chat DTOs
 ├─ src/main/resources/application.yaml
 ├─ docs/contract/   接口契约（5 个模块）
-├─ docs/db/         schema.sql（建表 + 种子数据）
-├─ docker-compose.yml
+├─ docs/db/         schema.sql（5 张表 + 种子数据）
+├─ web/             前端：Vue3 + Vite + TS + Element Plus
+├─ scripts/         build.sh / start.sh
+├─ docker-compose.yml（MySQL + Redis + RabbitMQ）
 └─ pom.xml
 ```
 
@@ -58,15 +64,21 @@ ai-intergration-platform/
 
 > 运行依赖：JDK 21 + Maven、MySQL 8（3307，库 `ai_intergration`）、Redis（6379，限流用；连不上时 fail-open 放行）；RabbitMQ（可选，`TASK_MQ_ENABLED=true` 时用于任务派发，`docker compose up -d` 会一起启动）。
 
-### 方式 A：Docker Compose 一键起 MySQL（推荐）
+### 方式 A：Docker Compose 一键起 MySQL + Redis（+ RabbitMQ）（推荐）
 
 ```bash
-docker compose up -d      # 起 MySQL 8.4（宿主机 3307），首次自动执行 docs/db/schema.sql
+docker compose up -d      # 起 MySQL 8.4（3307，首次自动执行 docs/db/schema.sql）+ Redis 7（6379）+ RabbitMQ 3
 mvn spring-boot:run       # 启动后端（默认 8080）
-curl http://localhost:8080/api/v1/admin/keys
+# 管理接口需要请求头 X-Admin-Token（默认 admin-dev-token）
+curl -H "X-Admin-Token: admin-dev-token" http://localhost:8080/api/v1/admin/keys
+# 业务接口示例（种子密钥）
+curl -H "X-Api-Key: sk-4db5f72afd454ef8a1b2c3d4" http://localhost:8080/api/v1/models
 ```
 
 ### 方式 B：使用你自己的 MySQL
+
+> 还需要一个 Redis（默认 localhost:6379，限流 / 熔断 / 每日预算用；连不上时 fail-open 放行）。
+> RabbitMQ 默认关闭（`TASK_MQ_ENABLED=false` 走线程池）；需要时启动 RabbitMQ 并设 `TASK_MQ_ENABLED=true`。
 
 1. 建库建账号并执行建表脚本：
 
@@ -93,6 +105,7 @@ mvn spring-boot:run
 
 ```
 GET http://localhost:8080/api/v1/admin/keys
+Header: X-Admin-Token: admin-dev-token
 ```
 
 应返回 `{"code":0,"message":"ok","data":[...]}`。
