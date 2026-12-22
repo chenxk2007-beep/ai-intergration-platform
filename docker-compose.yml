@@ -1,11 +1,42 @@
-# 一键启动开发用的 MySQL 8.4 + Redis 7 + RabbitMQ 3：
-#   docker compose up -d
+# 一键启动全栈：MySQL 8.4 + Redis 7 + RabbitMQ 3 + 应用（前后端，单端口 8080）：
+#   docker compose up -d --build
+#   浏览器访问 http://localhost:8080 （管理员登录 admin-dev-token）
 #
 # 说明：
 #   - 宿主机端口映射 3307 -> 容器 3306，与 application.yaml 默认连接串一致
 #   - 容器首次初始化时自动执行 docs/db/schema.sql（建表 + 种子数据）
 #   - 数据存在 mysql_data 卷里，再次 up 不会重复初始化
 services:
+  # 全栈应用：后端 8080（前端 dist 已打进 jar 的 static/，8080 同端口提供页面 + API）
+  app:
+    build: .
+    container_name: ai-intergration-app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: "jdbc:mysql://mysql:3306/ai_intergration?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+      DB_USERNAME: ai_intergration
+      DB_PASSWORD: ai_intergration
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-admin-dev-token}
+      TASK_MQ_ENABLED: ${TASK_MQ_ENABLED:-false}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      SPRING_AI_PROVIDER_ENABLED: ${SPRING_AI_PROVIDER_ENABLED:-false}
+      DEEPSEEK_PROVIDER_ENABLED: ${DEEPSEEK_PROVIDER_ENABLED:-true}
+      DAILY_BUDGET_TOKENS: ${DAILY_BUDGET_TOKENS:-100000}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
   mysql:
     image: mysql:8.4
     container_name: ai-intergration-mysql

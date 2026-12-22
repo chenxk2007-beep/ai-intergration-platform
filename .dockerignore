@@ -1,0 +1,12 @@
+.git
+.idea
+target
+web/node_modules
+web/dist
+docs
+*.log
+*.pid
+scripts
+.env
+.env.*
+src/main/resources/static

@@ -1,6 +1,6 @@
 # ai-intergration-platform
 
-一个从零开始搭建的 **AI 接入平台**（契约先行）：后端 Spring Boot + MyBatis-Plus + MySQL + Redis + RabbitMQ（+ Spring AI 适配器），前端（Vue3 + Vite + TS）待建。
+一个从零开始搭建的 **AI 接入平台**（契约先行）：后端 Spring Boot + MyBatis-Plus + MySQL + Redis + RabbitMQ（+ Spring AI 适配器），前端 Vue3 + Vite + TS + Element Plus；支持 `docker compose up -d --build` 一条命令起全栈（单端口 8080 同时提供页面 + API）。
 
 - [接口契约（docs/contract/README.md）](docs/contract/README.md) —— **v1.0**（00-common / 01-keys / 02-logs / 03-tasks / 04-chat 共 5 个模块全部已确认）
 - [数据库结构（docs/db/schema.sql）](docs/db/schema.sql)
@@ -33,6 +33,8 @@
 | RabbitMQ | 3（任务派发：高可靠投递，可选启用） |
 | MySQL | 8.4 |
 | Maven | 3.9+ |
+| 前端 | Vue 3 + Vite 8 + TypeScript + Element Plus（Node 20+） |
+| 部署 | Docker 多阶段构建（单镜像单端口 8080） + docker compose 一键全栈 |
 
 ## 目录结构
 
@@ -46,7 +48,7 @@ ai-intergration-platform/
 │  ├─ route/        RoutePlanner（降级链）/ ProviderCircuitBreaker（熔断）
 │  ├─ ratelimit/    TokenBucketRateLimiter（Redis+Lua 令牌桶）/ DailyBudgetService（每日预算）
 │  ├─ messaging/    TaskMessagePublisher / TaskMessageConsumer（RabbitMQ 高可靠投递）
-│  ├─ controller/   AdminKey / AdminLog / Task / AdminTask / Chat Controller
+│  ├─ controller/   AdminKey / AdminLog / Task / AdminTask / Chat Controller + SpaForwardController（单端口刷新前端路由）
 │  ├─ service/      ApiKeyService / UsageLogService / TaskService / TaskEventHub / ChatService
 │  ├─ mapper/       MyBatis-Plus Mapper（5 张表）
 │  ├─ entity/       ApiKey / UsageLog / AiTask / AiTaskStep / TaskStateLog
@@ -56,26 +58,43 @@ ai-intergration-platform/
 ├─ docs/db/         schema.sql（5 张表 + 种子数据）
 ├─ web/             前端：Vue3 + Vite + TS + Element Plus
 ├─ scripts/         build.sh / start.sh
-├─ docker-compose.yml（MySQL + Redis + RabbitMQ）
+├─ Dockerfile / docker-compose.yml（全栈一键：应用 + MySQL + Redis + RabbitMQ）
+├─ .env.example / start.sh / start.cmd
 └─ pom.xml
 ```
 
 ## 快速开始
 
-> 运行依赖：JDK 21 + Maven、MySQL 8（3307，库 `ai_intergration`）、Redis（6379，限流用；连不上时 fail-open 放行）；RabbitMQ（可选，`TASK_MQ_ENABLED=true` 时用于任务派发，`docker compose up -d` 会一起启动）。
+> 运行依赖：JDK 21 + Maven、Node 20+、MySQL 8（3307，库 `ai_intergration`）、Redis（6379，限流 / 熔断 / 每日预算用；连不上时 fail-open 放行）；RabbitMQ（可选，`TASK_MQ_ENABLED=true` 时用于任务派发，compose 会一起启动）。
 
-### 方式 A：Docker Compose 一键起 MySQL + Redis（+ RabbitMQ）（推荐）
+### 方式 A：一条命令一键全栈（Docker，推荐）
+
+> 需要先装好 Docker（Windows 装 Docker Desktop，依赖 WSL2；Linux 装 docker + docker compose 插件）。国内网络首次构建会拉取 node / maven / JRE / mysql 等镜像，耗时取决于网速。
 
 ```bash
-docker compose up -d      # 起 MySQL 8.4（3307，首次自动执行 docs/db/schema.sql）+ Redis 7（6379）+ RabbitMQ 3
-mvn spring-boot:run       # 启动后端（默认 8080）
-# 管理接口需要请求头 X-Admin-Token（默认 admin-dev-token）
-curl -H "X-Admin-Token: admin-dev-token" http://localhost:8080/api/v1/admin/keys
-# 业务接口示例（种子密钥）
-curl -H "X-Api-Key: sk-4db5f72afd454ef8a1b2c3d4" http://localhost:8080/api/v1/models
+docker compose up -d --build     # 起 MySQL 8.4 + Redis 7 + RabbitMQ 3 + 应用（前端 dist 已打包进 jar 的 static/）
+# 浏览器打开 http://localhost:8080 （8080 同端口同时提供页面 + API）
 ```
 
-### 方式 B：使用你自己的 MySQL
+构建过程（`Dockerfile` 多阶段）：`node:22-alpine` 里 `npm ci + npm run build` 出 `web/dist` → `maven:3.9-eclipse-temurin-21`（阿里云镜像）构建 jar，并把 `web/dist` 拷进 `src/main/resources/static` → `eclipse-temurin:21-jre` 只运行 jar。`SpaForwardController` 负责把 `/admin/**`、`/play/**` 这类前端路由转发到 `index.html`，刷新页面不 404。
+
+- 管理员登录 `/admin/login`：`admin-dev-token`
+- 业务方登录 `/play/login`：种子密钥 `sk-4db5f72afd454ef8a1b2c3d4`
+- 需要真实模型：复制 `.env.example` 为 `.env`，填 `LLM_API_KEY`，再 `docker compose up -d --build`
+- 需要任务走 RabbitMQ：`.env` 里设 `TASK_MQ_ENABLED=true`
+- 停止：`docker compose down`（加 `-v` 连数据库数据卷一起删）
+
+### 方式 B：本地开发（中间件 Docker + 应用本机跑，热更新）
+
+```bash
+docker compose up -d mysql redis rabbitmq   # 只起中间件
+mvn spring-boot:run                          # 后端 8080
+cd web && npm install && npm run dev         # 前端 5173（/api 代理到 8080）
+# 或者根目录一键：./start.sh（Windows 双击 start.cmd，自动起中间件 + 后端 + 前端）
+# start.sh 会自动加载根目录 .env（如果有）；日志写到 backend.log / frontend.log
+```
+
+### 方式 C：使用你自己的 MySQL
 
 > 还需要一个 Redis（默认 localhost:6379，限流 / 熔断 / 每日预算用；连不上时 fail-open 放行）。
 > RabbitMQ 默认关闭（`TASK_MQ_ENABLED=false` 走线程池）；需要时启动 RabbitMQ 并设 `TASK_MQ_ENABLED=true`。
@@ -114,7 +133,7 @@ Header: X-Admin-Token: admin-dev-token
 
 - 种子密钥：`sk-4db5f72afd454ef8a1b2c3d4`（"演示密钥"，额度 1,000,000）
 
-### 启动前端（web/）
+### 前端开发模式（web/）
 
 ```bash
 cd web
