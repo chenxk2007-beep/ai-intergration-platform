@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -8,6 +9,7 @@ import java.time.LocalDateTime;
  * 数据库表 ai_task 对应的实体。
  */
 @Data
+@TableName("ai_task")
 public class AiTask {
 
     private Long id;

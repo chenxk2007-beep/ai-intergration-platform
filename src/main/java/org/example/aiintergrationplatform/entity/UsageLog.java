@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -8,6 +9,7 @@ import java.time.LocalDateTime;
  * 数据库表 usage_log 对应的实体（一行 = 一次模型调用）。
  */
 @Data
+@TableName("usage_log")
 public class UsageLog {
 
     /** 主键 */

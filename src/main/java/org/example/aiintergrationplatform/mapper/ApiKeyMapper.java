@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -15,7 +16,7 @@ import java.util.List;
  * 操作 api_key 表的 Mapper（MyBatis 接口，注解 SQL 版）。
  */
 @Mapper
-public interface ApiKeyMapper {
+public interface ApiKeyMapper extends BaseMapper<ApiKey> {
 
     /** 查询所有密钥，按 id 升序（GET /api/v1/admin/keys） */
     @Select("""
@@ -25,13 +26,6 @@ public interface ApiKeyMapper {
             """)
     List<ApiKey> selectAll();
 
-    /** 按 id 查一把密钥 */
-    @Select("""
-            SELECT id, key_value, display_name, enabled, quota_tokens, used_tokens, created_at, updated_at
-            FROM api_key
-            WHERE id = #{id}
-            """)
-    ApiKey selectById(@Param("id") Long id);
 
     /** 新建密钥；useGeneratedKeys 让数据库自增的 id 回填到实体的 id 字段 */
     @Insert("""

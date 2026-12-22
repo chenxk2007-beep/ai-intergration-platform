@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -8,6 +9,7 @@ import java.time.LocalDateTime;
  * 数据库表 ai_task_step 对应的实体（步骤级状态机的一行）。
  */
 @Data
+@TableName("ai_task_step")
 public class AiTaskStep {
 
     private Long id;

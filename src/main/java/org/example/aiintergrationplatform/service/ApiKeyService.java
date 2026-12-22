@@ -1,10 +1,12 @@
 package org.example.aiintergrationplatform.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.example.aiintergrationplatform.common.BizException;
 import org.example.aiintergrationplatform.dto.ApiKeyView;
 import org.example.aiintergrationplatform.entity.ApiKey;
 import org.example.aiintergrationplatform.mapper.ApiKeyMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -25,7 +27,9 @@ public class ApiKeyService {
 
     /** 查询所有密钥，转成对外视图 */
     public List<ApiKeyView> listAll() {
-        return apiKeyMapper.selectAll().stream()
+        // MyBatis-Plus：LambdaQueryWrapper 构造查询条件（按 id 升序）
+        return apiKeyMapper.selectList(new LambdaQueryWrapper<ApiKey>().orderByAsc(ApiKey::getId))
+                .stream()
                 .map(ApiKeyView::from)
                 .toList();
     }
@@ -52,6 +56,7 @@ public class ApiKeyService {
      * 新建密钥：sk- + 24 位十六进制。
      * 校验（契约 01-keys 2.2）：name 非空且非纯空白、长度 ≤ 64；quota > 0。
      */
+    @Transactional
     public ApiKeyView create(String name, long quota) {
         if (name == null || name.isBlank()) {
             throw BizException.badRequest("密钥名称不能为空");
@@ -80,6 +85,7 @@ public class ApiKeyService {
     }
 
     /** 启用 / 禁用；id 不存在 → 404 */
+    @Transactional
     public ApiKeyView setEnabled(long id, boolean enabled) {
         int rows = apiKeyMapper.updateEnabled(id, enabled, LocalDateTime.now(ZoneOffset.UTC));
         if (rows == 0) {
@@ -89,6 +95,7 @@ public class ApiKeyService {
     }
 
     /** 重置已用量（usedTokens = 0）；id 不存在 → 404 */
+    @Transactional
     public ApiKeyView resetUsage(long id) {
         int rows = apiKeyMapper.resetUsedTokens(id, LocalDateTime.now(ZoneOffset.UTC));
         if (rows == 0) {

@@ -1,6 +1,6 @@
 # ai-intergration-platform
 
-一个从零开始搭建的 **AI 接入平台**（契约先行）：后端 Spring Boot + MyBatis + MySQL，前端（Vue3 + Vite + TS）待建。
+一个从零开始搭建的 **AI 接入平台**（契约先行）：后端 Spring Boot + MyBatis-Plus + MySQL + Redis + RabbitMQ（+ Spring AI 适配器），前端（Vue3 + Vite + TS）待建。
 
 - [接口契约（docs/contract/README.md）](docs/contract/README.md) —— **v1.0**（00-common / 01-keys / 02-logs / 03-tasks / 04-chat 共 5 个模块全部已确认）
 - [数据库结构（docs/db/schema.sql）](docs/db/schema.sql)
@@ -18,6 +18,7 @@
 - ✅ 后端：主备降级链 + 熔断（Redis 共享：连续失败 3 次 → 熔断 30s → 半开单探测恢复）
 - ✅ 后端：限流（Redis+Lua 令牌桶 20/5s）+ 配额（总额度 402）+ 每日预算硬上限（按天 Redis 计数，402 今日预算已用完）
 - ✅ 后端：任务两级状态机（`ai_task_step` 步骤表）+ 断点续跑（跳过已 SUCCEEDED 步骤）+ 心跳租约（lease_until 6s / 2s 心跳 / 过期重新调度）
+- ✅ 后端：简历对齐补充——MyBatis-Plus（`BaseMapper` + `LambdaQueryWrapper`）、Spring AI 适配器（type: `spring-ai`，`OpenAiChatModel` + `ChatClient`）、RabbitMQ 高可靠投递（持久化消息 + 发布确认 + 手动 ack + 死信队列，`TASK_MQ_ENABLED=true` 启用）、`@Transactional` 事务
 - ⏳ 待做：前端 `web/`
 
 ## 技术栈
@@ -26,7 +27,10 @@
 | --- | --- |
 | JDK | 21 |
 | Spring Boot | 4.1.4 |
-| MyBatis | 4.1.0（spring-boot-starter） |
+| MyBatis-Plus | 3.5.19（mybatis-plus-spring-boot4-starter） |
+| Spring AI | 2.1.1（spring-ai-openai / spring-ai-client-chat） |
+| Redis | 7（令牌桶 / 熔断 / 每日预算） |
+| RabbitMQ | 3（任务派发：高可靠投递，可选启用） |
 | MySQL | 8.4 |
 | Maven | 3.9+ |
 
@@ -52,7 +56,7 @@ ai-intergration-platform/
 
 ## 快速开始
 
-> 运行依赖：JDK 21 + Maven、MySQL 8（3307，库 `ai_intergration`）、Redis（6379，限流用；连不上时 fail-open 放行）。
+> 运行依赖：JDK 21 + Maven、MySQL 8（3307，库 `ai_intergration`）、Redis（6379，限流用；连不上时 fail-open 放行）；RabbitMQ（可选，`TASK_MQ_ENABLED=true` 时用于任务派发，`docker compose up -d` 会一起启动）。
 
 ### 方式 A：Docker Compose 一键起 MySQL（推荐）
 
@@ -113,6 +117,9 @@ GET http://localhost:8080/api/v1/admin/keys
 | `LLM_BASE_URL` | `https://api.deepseek.com/v1` |
 | `DAILY_BUDGET_TOKENS` | `100000` |
 | `TASK_LEASE_SECONDS` | `6` |
+| `TASK_MQ_ENABLED` | `false`（true 时任务提交发 RabbitMQ 队列） |
+| `SPRING_AI_PROVIDER_ENABLED` | `false`（true 且配 `LLM_API_KEY` 启用 Spring AI 提供方） |
+| `DEEPSEEK_PROVIDER_ENABLED` | `true`（可设 false 单独测 Spring AI 提供方） |
 
 ## 约定
 

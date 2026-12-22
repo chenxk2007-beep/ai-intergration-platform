@@ -21,9 +21,12 @@ import org.example.aiintergrationplatform.ratelimit.TokenBucketRateLimiter;
 import org.example.aiintergrationplatform.route.ProviderCircuitBreaker;
 import org.example.aiintergrationplatform.route.RoutePlanner;
 import org.example.aiintergrationplatform.route.RouteTarget;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -54,6 +57,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Service
 public class ChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
     private final ApiKeyService apiKeyService;
     private final UsageLogMapper usageLogMapper;
@@ -94,7 +99,8 @@ public class ChatService {
         return providerRegistry.listModels();
     }
 
-    /** POST /api/v1/chat：普通对话（带降级链与熔断） */
+    /** POST /api/v1/chat：普通对话（带降级链与熔断）；@Transactional 保证 usage_log + used_tokens 两条 SQL 原子 */
+    @Transactional
     public ChatResponse chat(String apiKeyValue, ChatRequest request) {
         ApiKey key = apiKeyService.authenticate(apiKeyValue);
         validateMessages(request);
@@ -135,6 +141,7 @@ public class ChatService {
                         usage, fallbackUsed, attempts, latency);
             } catch (ProviderException e) {
                 circuitBreaker.onFailure(providerName);
+                log.warn("提供方 [{}] 调用失败：{}", providerName, e.getMessage());
                 errors.add(providerName + ": " + e.getMessage());
                 if (!e.isRetryable()) {
                     break;   // 参数/密钥错：换一家也没用

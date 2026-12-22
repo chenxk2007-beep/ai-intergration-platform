@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -11,6 +12,7 @@ import java.time.LocalDateTime;
  * 列名是下划线风格（display_name），MyBatis 开了 map-underscore-to-camel-case 后自动映射到驼峰属性（displayName）。
  */
 @Data
+@TableName("api_key")
 public class ApiKey {
 
     /** 主键 */

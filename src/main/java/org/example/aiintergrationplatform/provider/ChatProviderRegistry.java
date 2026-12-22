@@ -46,6 +46,17 @@ public class ChatProviderRegistry {
                     }
                     list.add(new OpenAiCompatibleProvider(cfg, json));
                 }
+                case "spring-ai" -> {
+                    if (cfg.getApiKey() == null || cfg.getApiKey().isBlank()) {
+                        log.warn("提供方 [{}] 未配置 api-key，已跳过（配置 LLM_API_KEY 后重启启用）", cfg.getName());
+                        continue;
+                    }
+                    if (cfg.getBaseUrl() == null || cfg.getBaseUrl().isBlank()) {
+                        log.warn("提供方 [{}] 未配置 base-url，已跳过", cfg.getName());
+                        continue;
+                    }
+                    list.add(new SpringAiChatProvider(cfg));
+                }
                 default -> log.warn("提供方 [{}] 未知类型 {}，已跳过", cfg.getName(), type);
             }
         }

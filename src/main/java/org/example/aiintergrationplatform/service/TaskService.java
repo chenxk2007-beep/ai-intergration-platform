@@ -14,6 +14,7 @@ import org.example.aiintergrationplatform.entity.TaskStateLog;
 import org.example.aiintergrationplatform.mapper.TaskMapper;
 import org.example.aiintergrationplatform.mapper.TaskStateLogMapper;
 import org.example.aiintergrationplatform.mapper.TaskStepMapper;
+import org.example.aiintergrationplatform.messaging.TaskMessagePublisher;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -55,6 +56,11 @@ public class TaskService {
     private final TaskEventHub eventHub;
     private final ApiKeyService apiKeyService;
     private final Executor taskExecutor;
+    private final TaskMessagePublisher taskMessagePublisher;
+
+    /** RabbitMQ 派发开关：true = 走 RabbitMQ（高可靠投递）；false = 本机线程池（默认） */
+    @Value("${task.mq.enabled:false}")
+    private boolean mqEnabled = false;
 
     /** 本实例正在跑的任务（心跳只给它们续租） */
     private final Set<String> activeTasks = ConcurrentHashMap.newKeySet();
@@ -64,13 +70,15 @@ public class TaskService {
                        TaskStepMapper stepMapper,
                        TaskEventHub eventHub,
                        ApiKeyService apiKeyService,
-                       @Qualifier("taskWorkerExecutor") Executor taskExecutor) {
+                       @Qualifier("taskWorkerExecutor") Executor taskExecutor,
+                       TaskMessagePublisher taskMessagePublisher) {
         this.taskMapper = taskMapper;
         this.stateLogMapper = stateLogMapper;
         this.stepMapper = stepMapper;
         this.eventHub = eventHub;
         this.apiKeyService = apiKeyService;
         this.taskExecutor = taskExecutor;
+        this.taskMessagePublisher = taskMessagePublisher;
     }
 
     // ===================== 业务接口（X-Api-Key，只能看自己的任务） =====================
@@ -112,7 +120,13 @@ public class TaskService {
         taskMapper.claimLease(task.getTaskId(), now.plusSeconds(leaseSeconds), now);
 
         String taskId = task.getTaskId();
-        taskExecutor.execute(() -> runTask(taskId));
+        if (mqEnabled) {
+            // RabbitMQ 高可靠投递：持久化消息 + 发布确认；由 TaskMessageConsumer 手动 ack 消费后执行
+            taskMessagePublisher.publish(taskId);
+        } else {
+            // 默认：本机线程池异步执行（没有 RabbitMQ 也能跑）
+            taskExecutor.execute(() -> runTask(taskId));
+        }
 
         return TaskView.from(task);
     }
@@ -199,6 +213,11 @@ public class TaskService {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** 供 RabbitMQ 消费者调用：执行（或续跑）一个任务（幂等：终态直接返回；CAS 防双跑） */
+    public void executeTask(String taskId) {
+        runTask(taskId);
     }
 
     /**

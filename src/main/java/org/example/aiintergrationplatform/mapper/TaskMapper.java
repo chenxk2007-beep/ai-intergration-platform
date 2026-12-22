@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -14,7 +15,7 @@ import java.util.List;
  * 操作 ai_task 表的 Mapper。
  */
 @Mapper
-public interface TaskMapper {
+public interface TaskMapper extends BaseMapper<AiTask> {
 
     @Insert("""
             INSERT INTO ai_task (task_id, api_key_id, goal, state, retry_count, max_retry, created_at, updated_at)

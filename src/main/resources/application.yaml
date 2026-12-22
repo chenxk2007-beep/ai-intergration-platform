@@ -18,8 +18,23 @@ spring:
       port: ${REDIS_PORT:6379}
       timeout: 1000ms
 
-# MyBatis：下划线列名 → 驼峰属性（display_name → displayName）
-mybatis:
+  # RabbitMQ：任务派发队列（高可靠投递：持久化消息 + 发布确认 + 手动 ack + 死信队列）
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        auto-startup: ${TASK_MQ_ENABLED:false}
+        prefetch: 1
+        default-requeue-rejected: false
+
+# MyBatis-Plus：下划线列名 → 驼峰属性（display_name → displayName，默认已开，这里显式写上）
+mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 
@@ -35,6 +50,9 @@ task:
   heartbeat-interval-ms: ${TASK_HEARTBEAT_INTERVAL_MS:2000}
   # 僵尸任务扫描间隔（毫秒）：租约过期 → 重新抢占并续跑（跳过已完成步骤）
   recovery-scan-interval-ms: ${TASK_RECOVERY_SCAN_INTERVAL_MS:30000}
+  # RabbitMQ 派发开关：true = 提交任务发到 RabbitMQ（需先启动 RabbitMQ）；false = 本机线程池
+  mq:
+    enabled: ${TASK_MQ_ENABLED:false}
 
 # 调试台：模型提供方（priority 升序 = 主备顺序）+ 路由 / 熔断 / 超时预算
 # 超时分层（由内向外递增）：connect-timeout-ms（TCP 建连）< timeout-ms（单次调用）< route.total-budget-ms（整条链总预算）
@@ -66,6 +84,16 @@ chat:
         - deepseek-reasoner
       connect-timeout-ms: 3000
       timeout-ms: 60000
+      enabled: ${DEEPSEEK_PROVIDER_ENABLED:true}
+    # Spring AI 适配器（type: spring-ai）：默认关闭；SPRING_AI_PROVIDER_ENABLED=true 且配 LLM_API_KEY 才启用
+    - name: deepseek-springai
+      type: spring-ai
+      priority: 20
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com/v1}
+      api-key: ${LLM_API_KEY:}
+      models:
+        - deepseek-chat
+      enabled: ${SPRING_AI_PROVIDER_ENABLED:false}
   route:
     max-attempts: 3
     failure-threshold: 3

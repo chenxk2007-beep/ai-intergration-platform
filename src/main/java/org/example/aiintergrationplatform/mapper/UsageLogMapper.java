@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -18,7 +19,7 @@ import java.util.List;
  * 注意：SQL 里的 >= / < 要写成 &gt;= / &lt;（XML 转义）。
  */
 @Mapper
-public interface UsageLogMapper {
+public interface UsageLogMapper extends BaseMapper<UsageLog> {
 
     /** 统计满足筛选条件的总条数（分页器用） */
     @Select("""

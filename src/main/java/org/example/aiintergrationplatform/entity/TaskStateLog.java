@@ -1,5 +1,6 @@
 package org.example.aiintergrationplatform.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -8,6 +9,7 @@ import java.time.LocalDateTime;
  * 数据库表 task_state_log 对应的实体（一条 = 一次状态变化）。
  */
 @Data
+@TableName("task_state_log")
 public class TaskStateLog {
 
     private Long id;
