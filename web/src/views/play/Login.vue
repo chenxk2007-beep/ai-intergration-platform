@@ -9,6 +9,13 @@ const router = useRouter()
 const apiKey = ref('')
 const loading = ref(false)
 
+// 演示密钥：docs/db/schema.sql 里的种子密钥，仅用于本地演示，方便一键填入登录框
+const DEMO_KEY = 'sk-4db5f72afd454ef8a1b2c3d4'
+
+function fillDemoKey() {
+  apiKey.value = DEMO_KEY
+}
+
 async function login() {
   const value = apiKey.value.trim()
   if (!value) {
@@ -35,7 +42,9 @@ async function login() {
     <el-card class="login-card">
       <h2>业务方登录</h2>
       <p class="hint">
-        业务接口需要请求头 <code>X-Api-Key</code>（虚拟密钥，格式 <code>sk-...</code>，由管理员在密钥管理页创建）
+        业务接口需要请求头 <code>X-Api-Key</code>（虚拟密钥，格式 <code>sk-...</code>，由管理员在密钥管理页创建）<br />
+        演示密钥（种子数据）：<code>sk-4db5f72afd454ef8a1b2c3d4</code>
+        <el-button link type="primary" size="small" @click="fillDemoKey">一键填入</el-button>
       </p>
       <el-input v-model="apiKey" placeholder="请输入虚拟密钥 sk-..." @keyup.enter="login" />
       <el-button type="primary" :loading="loading" class="submit" @click="login">验证并进入调试台</el-button>
