@@ -69,7 +69,8 @@ ai-intergration-platform/
 
 ### 方式 A：一条命令一键全栈（Docker，推荐）
 
-> 需要先装好 Docker（Windows 装 Docker Desktop，依赖 WSL2；Linux 装 docker + docker compose 插件）。国内网络首次构建会拉取 node / maven / JRE / mysql 等镜像，耗时取决于网速。
+> 需要先装好 Docker（Windows 装 Docker Desktop，依赖 WSL2；Linux 装 docker + docker compose 插件）。国内网络首次构建会拉取 node / maven / JRE / mysql 等镜像，耗时取决于网速；Docker Hub 直连不通时在 Docker Desktop 设置里配 `registry-mirrors` 镜像源。
+> 注意：compose 会把 MySQL / Redis / RabbitMQ 映射到宿主机 3307 / 6379 / 5672 / 15672。如果本机已经单独装了 MySQL 或 Redis 正在占用这些端口（比如本地开发模式起的），先停掉它们再执行，否则会报端口被占用。
 
 ```bash
 docker compose up -d --build     # 起 MySQL 8.4 + Redis 7 + RabbitMQ 3 + 应用（前端 dist 已打包进 jar 的 static/）

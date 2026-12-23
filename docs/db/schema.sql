@@ -4,6 +4,10 @@
 -- 版本：v1.0（2026-12-22）· 第一张表：api_key
 -- =============================================================
 
+-- MySQL 8.4 的 mysql 命令行客户端默认连接字符集是 latin1，
+-- 不加这行的话用 `mysql < schema.sql`（含 Docker 首次初始化）导入时，种子数据里的中文会变成乱码。
+SET NAMES utf8mb4;
+
 CREATE TABLE IF NOT EXISTS api_key
 (
     id           BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
