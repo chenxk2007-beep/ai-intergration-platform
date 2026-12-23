@@ -20,6 +20,25 @@
 - ✅ 后端：任务两级状态机（`ai_task_step` 步骤表）+ 断点续跑（跳过已 SUCCEEDED 步骤）+ 心跳租约（lease_until 6s / 2s 心跳 / 过期重新调度）
 - ✅ 后端：简历对齐补充——MyBatis-Plus（`BaseMapper` + `LambdaQueryWrapper`）、Spring AI 适配器（type: `spring-ai`，`OpenAiChatModel` + `ChatClient`）、RabbitMQ 高可靠投递（持久化消息 + 发布确认 + 手动 ack + 死信队列，`TASK_MQ_ENABLED=true` 启用）、`@Transactional` 事务
 - ✅ 前端 `web/`：Vue3 + Vite + TypeScript + Element Plus + Vue Router + Pinia + Axios（管理台：密钥 / 日志 / 任务；业务方：对话调试台 / 我的任务；两个登录页 + 路由守卫；统一请求封装 + SSE 流式）
+- ✅ 验收演示（简历能力一键验证）：各页面内置「能力验收演示」按钮（真实调用接口并展示结果）+ 管理台顶栏「技术栈自检」弹窗 + 管理员验收辅助接口
+
+## 验收演示（简历能力一键验证）
+
+项目处于验收阶段，管理台与调试台内置了**真实触发**的演示按钮，点击后直接展示 HTTP 状态码、响应字段、状态流转时间线、步骤表等证据：
+
+| 页面 | 演示按钮 | 对应能力 |
+| --- | --- | --- |
+| 管理台 · 密钥管理 `/admin/keys` | 演示：额度不足 402 / 演示：每日预算 402 | 总额度配额、每日预算硬上限（UTC 自然日 Redis 计数） |
+| 管理台 · 调用日志 `/admin/logs` | 演示：降级（mock-fail → 自动切备用）/ 演示：熔断（连续失败 3 次 → 熔断 30s）/ 重置熔断状态 | 主备降级链、熔断器三态（Redis 共享）、调用日志「降级」列 |
+| 管理台 · 任务管理 `/admin/tasks` | 提交正常任务 / 提交驳回任务（重试 3 次 → 失败）/ 提交后立即取消 / 断点续跑演示 | 任务 + 步骤两级状态机（详情弹窗新增 `ai_task_step` 步骤表）、断点续跑（generate 已完成步骤 attempt 保持 1 不重跑）、心跳租约回收 |
+| 调试台 · 对话调试台 `/play/chat` | 多模型切换演示 / 限流演示（并发 25 次 → 429）/ 降级演示（mock-fail） | 多厂商统一适配、Redis + Lua 分布式令牌桶限流、主备降级 |
+| 管理台顶栏 · 技术栈自检 | 打开弹窗查看运行时状态（可刷新） | 模型提供方注册、MySQL / MyBatis-Plus 表行数、Redis 配置、Spring AI 适配器、RabbitMQ 开关与队列积压/消费者/死信、熔断器状态、Docker 部署 |
+
+- 演示使用自动创建的专用密钥「验收演示专用」「验收演示-小额度」，不污染业务密钥；演示产生的调用日志/任务正常保留可查。
+- 端口/依赖自检真实探测：MySQL（表行数）、Redis（PING）、RabbitMQ（被动声明队列取消息数/消费者数）。
+- 验收辅助接口（仅管理员 `X-Admin-Token`）：`GET /api/v1/admin/demo/status`、`POST /api/v1/admin/demo/circuit/reset`、`POST /api/v1/admin/demo/budget/fill|reset`、`POST /api/v1/admin/demo/tasks/breakpoint`、`GET /api/v1/admin/demo/tasks/{taskId}/steps`。
+- RabbitMQ 高可靠投递：本地 `.env` 设置 `TASK_MQ_ENABLED=true` 后任务提交走 RabbitMQ 队列（持久化消息 + 发布确认 + 手动 ack + 死信队列），技术栈自检可看到 `task.dispatch.queue` 消费者数与 `task.dlq` 死信数。
+- 验收演示不依赖真实 LLM Key：默认使用 mock 提供方；配置 `LLM_API_KEY` 后 `/models` 会自动多出 deepseek / Spring AI 提供方，技术栈自检会如实显示已注册状态。
 
 ## 技术栈
 

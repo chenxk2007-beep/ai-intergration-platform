@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 每日预算硬上限（按密钥、按 UTC 自然日）：
@@ -72,5 +74,37 @@ public class DailyBudgetService {
         Instant tomorrow = LocalDate.now(ZoneOffset.UTC).plusDays(1)
                 .atStartOfDay(ZoneOffset.UTC).toInstant();
         return Math.max(60, Duration.between(now, tomorrow).getSeconds());
+    }
+
+    // ===================== 验收演示辅助（管理员接口调用） =====================
+
+    /**
+     * 验收演示：把某密钥「今日预算」直接标记为已用满（等价于当天已经消耗了达到上限的 token）。
+     * 之后该密钥再调用 /chat → hasBudget() 返回 false → 402「今日预算已用完」；
+     * 演示结束用 reset() 清掉即可恢复正常。
+     */
+    public Map<String, Object> fillToLimit(Long apiKeyId) {
+        long limit = chatProperties.getDailyBudgetTokens();
+        String k = key(apiKeyId);
+        long ttl = secondsUntilEndOfUtcDay() + 3600;
+        redis.opsForValue().set(k, String.valueOf(limit), Duration.ofSeconds(ttl));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("apiKeyId", apiKeyId);
+        out.put("redisKey", k);
+        out.put("used", limit);
+        out.put("limit", limit);
+        out.put("ttlSeconds", ttl);
+        return out;
+    }
+
+    /** 验收演示：清掉某密钥今日预算计数（恢复正常） */
+    public Map<String, Object> reset(Long apiKeyId) {
+        String k = key(apiKeyId);
+        Boolean deleted = redis.delete(k);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("apiKeyId", apiKeyId);
+        out.put("redisKey", k);
+        out.put("deleted", Boolean.TRUE.equals(deleted));
+        return out;
     }
 }

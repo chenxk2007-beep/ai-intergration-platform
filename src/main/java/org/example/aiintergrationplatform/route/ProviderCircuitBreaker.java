@@ -7,7 +7,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 熔断器（Redis 共享，多实例一致；Redis 异常时 fail-open 放行）。
@@ -96,6 +98,44 @@ public class ProviderCircuitBreaker {
             }
         } catch (Exception e) {
             log.warn("熔断器 Redis 异常：{}", e.getMessage());
+        }
+    }
+
+    /** 查询当前熔断状态（验收演示 / 自检用）：CLOSED / OPEN / HALF_OPEN + 连续失败次数 + 剩余冷却秒数 */
+    public Map<String, Object> status(String provider) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", provider);
+        out.put("failureThreshold", props.getRoute().getFailureThreshold());
+        out.put("cooldownSeconds", props.getRoute().getCooldownSeconds());
+        try {
+            boolean open = Boolean.TRUE.equals(redis.hasKey(open(provider)));
+            boolean tripped = Boolean.TRUE.equals(redis.hasKey(tripped(provider)));
+            String f = redis.opsForValue().get(failures(provider));
+            int failures = f == null ? 0 : Integer.parseInt(f);
+            long remaining = 0;
+            if (open) {
+                Long ttl = redis.getExpire(open(provider));
+                remaining = ttl == null || ttl < 0 ? 0 : ttl;
+            }
+            out.put("state", open ? "OPEN" : (tripped ? "HALF_OPEN" : "CLOSED"));
+            out.put("failures", failures);
+            out.put("openRemainingSeconds", remaining);
+        } catch (Exception e) {
+            log.warn("熔断器状态查询 Redis 异常：{}", e.getMessage());
+            out.put("state", "UNKNOWN");
+            out.put("failures", 0);
+            out.put("openRemainingSeconds", 0);
+            out.put("error", "Redis 不可用");
+        }
+        return out;
+    }
+
+    /** 清空某个提供方的熔断状态（验收演示后一键恢复，回到 CLOSED） */
+    public void reset(String provider) {
+        try {
+            redis.delete(List.of(failures(provider), open(provider), tripped(provider), probe(provider)));
+        } catch (Exception e) {
+            log.warn("熔断器重置 Redis 异常：{}", e.getMessage());
         }
     }
 }

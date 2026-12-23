@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearAdminToken } from '@/api/token'
+import TechStackDialog from '@/components/TechStackDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
+const techVisible = ref(false)
 
 function logout() {
   clearAdminToken()
@@ -30,11 +33,15 @@ function logout() {
     <el-container>
       <el-header class="header">
         <span class="who">管理员模式 · 每次进入页面都会验证 X-Admin-Token</span>
-        <el-button size="small" @click="logout">退出登录</el-button>
+        <div class="actions">
+          <el-button size="small" type="primary" plain @click="techVisible = true">技术栈自检</el-button>
+          <el-button size="small" @click="logout">退出登录</el-button>
+        </div>
       </el-header>
       <el-main class="main"><router-view /></el-main>
     </el-container>
   </el-container>
+  <TechStackDialog v-model="techVisible" />
 </template>
 
 <style scoped>
@@ -63,6 +70,11 @@ function logout() {
 .who {
   color: #6b7280;
   font-size: 13px;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 .main {
   background: #f5f7fa;

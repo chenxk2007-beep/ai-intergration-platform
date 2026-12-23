@@ -198,6 +198,46 @@ public class TaskService {
         return stepMapper.selectByTaskId(taskId);
     }
 
+    /**
+     * 管理员验收演示：构造一个「断点任务」——模拟 worker 在 generate 步骤成功落库后进程崩溃：
+     *   - ai_task.state = GENERATING，lease_until 为空（视为租约已过期）
+     *   - ai_task_step：generate = SUCCEEDED（attempt=1，output 为预置初稿），review / finalize = PENDING
+     * 随后立即触发一次租约回扫（等价于定时扫描），回收后从断点续跑：
+     *   runTask 看到 generate 已 SUCCEEDED → 直接复用落库产物（不重新生成，attempt 保持 1）→ 继续 review/finalize。
+     */
+    public String createBreakpointDemo(Long apiKeyId, String goal) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String taskId = "task-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+
+        AiTask task = new AiTask();
+        task.setTaskId(taskId);
+        task.setApiKeyId(apiKeyId);
+        task.setGoal(goal);
+        task.setState(TaskState.GENERATING.name());
+        task.setRetryCount(0);
+        task.setMaxRetry(MAX_RETRY);
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
+        taskMapper.insert(task);
+
+        // 崩溃前已经发生的流转：∅ → CREATED → GENERATING
+        insertLog(taskId, null, TaskState.CREATED.name(), "CREATE", "任务已创建：" + goal, now);
+        insertLog(taskId, TaskState.CREATED.name(), TaskState.GENERATING.name(), "START", "开始处理", now);
+
+        // 步骤行：generate 已完成落库（attempt=1），其余 PENDING
+        insertStep(taskId, 1, "generate", now);
+        insertStep(taskId, 2, "review", now);
+        insertStep(taskId, 3, "finalize", now);
+        markStepRunning(taskId, "generate");
+        markStepSucceeded(taskId, "generate",
+                "【断点续跑·预置初稿】这是进程崩溃前已落库的 generate 步骤产物（attempt=1），"
+                        + "续跑时直接复用、不会重新生成。任务目标：" + goal);
+
+        // 租约为空 = 已过期 → 回收扫描会捡到它；立刻触发一次回收（不等 30 秒定时器）
+        recoverStuckTasks();
+        return taskId;
+    }
+
     // ===================== 心跳 / 租约回收 =====================
 
     /** 心跳：每 2 秒给本实例正在跑的任务续租（进程挂了 → 心跳停 → 租约过期 → 被扫描到） */

@@ -138,3 +138,99 @@ export interface SseEvent {
   event: string
   data: string
 }
+
+// ---------- 验收演示（/api/v1/admin/demo/**，管理员） ----------
+export interface TaskStepView {
+  id: number
+  seq: number
+  stepName: string
+  status: string
+  attempt: number
+  output: string | null
+  error: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
+export interface ProviderInfo {
+  name: string
+  type: string
+  priority: number
+  models: string[]
+  enabled: boolean
+  registered: boolean
+  apiKeyConfigured: boolean
+  baseUrl: string | null
+  connectTimeoutMs: number
+  timeoutMs: number
+}
+
+export interface CircuitStatus {
+  provider: string
+  state: string
+  failures: number
+  failureThreshold: number
+  cooldownSeconds: number
+  openRemainingSeconds: number
+  error?: string
+}
+
+export interface RabbitStatus {
+  enabled: boolean
+  reachable: boolean
+  exchange: string
+  dispatchQueue: string
+  dlx: string
+  dlq: string
+  dispatchMessages?: number
+  dispatchConsumers?: number
+  dlqMessages?: number
+  error?: string
+}
+
+export interface DemoStatus {
+  demoKeys: {
+    main: ApiKeyView
+    small: ApiKeyView
+  }
+  providers: ProviderInfo[]
+  chat: {
+    maxAttempts: number
+    failureThreshold: number
+    cooldownSeconds: number
+    totalBudgetMs: number
+    dailyBudgetTokens: number
+  }
+  rateLimit: {
+    enabled: boolean
+    capacity: number
+    refillPerSecond: number
+  }
+  task: {
+    leaseSeconds: number
+    heartbeatIntervalMs: number
+    recoveryScanIntervalMs: number
+    maxRetry: number
+    mqEnabled: boolean
+  }
+  circuits: CircuitStatus[]
+  redisReachable: boolean
+  mysqlReachable: boolean
+  tables: Record<string, number>
+  rabbit: RabbitStatus
+}
+
+export interface BudgetFillResult {
+  apiKeyId: number
+  redisKey: string
+  used: number
+  limit: number
+  ttlSeconds: number
+}
+
+export interface BudgetResetResult {
+  apiKeyId: number
+  redisKey: string
+  deleted: boolean
+}

@@ -129,16 +129,9 @@ public class ChatService {
                 continue;
             }
             attempts++;
+            ChatCompletion c;
             try {
-                ChatCompletion c = target.provider().complete(target.model(), request);
-                circuitBreaker.onSuccess(providerName);
-                long latency = Math.max(1, System.currentTimeMillis() - start);
-                TokenUsage usage = c.usage();
-                recordUsage(key.getId(), requestId, providerName, target.model(),
-                        usage.promptTokens(), usage.completionTokens(), latency, true, null);
-                boolean fallbackUsed = skipped || attempts > 1;
-                return new ChatResponse(requestId, c.content(), target.model(), providerName,
-                        usage, fallbackUsed, attempts, latency);
+                c = target.provider().complete(target.model(), request);
             } catch (ProviderException e) {
                 circuitBreaker.onFailure(providerName);
                 log.warn("提供方 [{}] 调用失败：{}", providerName, e.getMessage());
@@ -146,15 +139,27 @@ public class ChatService {
                 if (!e.isRetryable()) {
                     break;   // 参数/密钥错：换一家也没用
                 }
+                continue;
             } catch (Exception e) {
                 circuitBreaker.onFailure(providerName);
+                log.warn("提供方 [{}] 调用异常：{}", providerName, e.getMessage(), e);
                 errors.add(providerName + ": " + e.getMessage());
+                continue;
             }
+            // 成功：记账放在提供方调用之外，DB 异常不算到提供方头上（不触发熔断）
+            circuitBreaker.onSuccess(providerName);
+            long latency = Math.max(1, System.currentTimeMillis() - start);
+            TokenUsage usage = c.usage();
+            boolean fallbackUsed = skipped || attempts > 1;
+            recordUsage(key.getId(), requestId, providerName, target.model(),
+                    usage.promptTokens(), usage.completionTokens(), latency, true, fallbackUsed, null);
+            return new ChatResponse(requestId, c.content(), target.model(), providerName,
+                    usage, fallbackUsed, attempts, latency);
         }
 
         long latency = Math.max(1, System.currentTimeMillis() - start);
         String model = request.model() == null ? "auto" : request.model();
-        recordUsage(key.getId(), requestId, "route", model, 0, 0, latency, false,
+        recordUsage(key.getId(), requestId, "route", model, 0, 0, latency, false, false,
                 "所有模型提供方均调用失败");
         throw BizException.serviceUnavailable("所有模型提供方均调用失败");
     }
@@ -198,8 +203,9 @@ public class ChatService {
             }
             attempts++;
             int attemptNo = attempts;
+            ChatCompletion c;
             try {
-                ChatCompletion c = target.provider().stream(target.model(), request, chunk -> {
+                c = target.provider().stream(target.model(), request, chunk -> {
                     emitted.set(true);
                     emittedChars.addAndGet(chunk.length());
                     try {
@@ -209,32 +215,6 @@ public class ChatService {
                         throw new ClientAbortException(e);   // 客户端断开 → 打断上游流
                     }
                 });
-                circuitBreaker.onSuccess(providerName);
-                TokenUsage usage = c.usage();
-                long latency = Math.max(1, System.currentTimeMillis() - start);
-                boolean fallbackUsed = skipped || attemptNo > 1;
-
-                Map<String, Object> done = new LinkedHashMap<>();
-                done.put("requestId", requestId);
-                done.put("provider", providerName);
-                done.put("model", target.model());
-                done.put("fallbackUsed", fallbackUsed);
-                done.put("attemptCount", attemptNo);
-                done.put("latencyMs", latency);
-                done.put("promptTokens", usage.promptTokens());
-                done.put("completionTokens", usage.completionTokens());
-                done.put("totalTokens", usage.totalTokens());
-
-                try {
-                    emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
-                    emitter.complete();
-                } catch (IOException | IllegalStateException e) {
-                    recordAbort(apiKeyId, requestId, providerName, target.model(), request, emittedChars.get(), start);
-                    return;
-                }
-                recordUsage(apiKeyId, requestId, providerName, target.model(),
-                        usage.promptTokens(), usage.completionTokens(), latency, true, null);
-                return;
             } catch (ClientAbortException e) {
                 // 客户端断开：记录 CLIENT_ABORTED（已产生的 token 照实记）
                 recordAbort(apiKeyId, requestId, providerName, target.model(), request, emittedChars.get(), start);
@@ -245,6 +225,7 @@ public class ChatService {
                 return;
             } catch (ProviderException e) {
                 circuitBreaker.onFailure(providerName);
+                log.warn("提供方 [{}] 流式调用失败：{}", providerName, e.getMessage());
                 errors.add(providerName + ": " + e.getMessage());
                 if (emitted.get()) {
                     // 已经吐过内容：不能降级换模型（上下文断裂），只能 error 终止
@@ -252,27 +233,58 @@ public class ChatService {
                     recordUsage(apiKeyId, requestId, providerName, target.model(),
                             ChatUtils.estimateTokens(ChatUtils.lastUserContent(request)),
                             (emittedChars.get() + 1) / 2,
-                            Math.max(1, System.currentTimeMillis() - start), false, "上游生成中断");
+                            Math.max(1, System.currentTimeMillis() - start), false, false, "上游生成中断");
                     return;
                 }
                 if (!e.isRetryable()) {
                     break;
                 }
+                continue;
             } catch (Exception e) {
                 circuitBreaker.onFailure(providerName);
+                log.warn("提供方 [{}] 流式调用异常：{}", providerName, e.getMessage(), e);
                 errors.add(providerName + ": " + e.getMessage());
                 if (emitted.get()) {
                     sendError(emitter, "生成出错", true);
                     return;
                 }
+                continue;
             }
+
+            // 成功：先推 done 再记账（记账的 DB 异常不算到提供方头上，不触发熔断）
+            circuitBreaker.onSuccess(providerName);
+            TokenUsage usage = c.usage();
+            long latency = Math.max(1, System.currentTimeMillis() - start);
+            boolean fallbackUsed = skipped || attemptNo > 1;
+
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("requestId", requestId);
+            done.put("provider", providerName);
+            done.put("model", target.model());
+            done.put("fallbackUsed", fallbackUsed);
+            done.put("attemptCount", attemptNo);
+            done.put("latencyMs", latency);
+            done.put("promptTokens", usage.promptTokens());
+            done.put("completionTokens", usage.completionTokens());
+            done.put("totalTokens", usage.totalTokens());
+
+            try {
+                emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
+                emitter.complete();
+            } catch (IOException | IllegalStateException e) {
+                recordAbort(apiKeyId, requestId, providerName, target.model(), request, emittedChars.get(), start);
+                return;
+            }
+            recordUsage(apiKeyId, requestId, providerName, target.model(),
+                    usage.promptTokens(), usage.completionTokens(), latency, true, fallbackUsed, null);
+            return;
         }
 
         String msg = "所有模型提供方均调用失败";
         sendError(emitter, msg, emitted.get());
         String model = request.model() == null ? "auto" : request.model();
         recordUsage(apiKeyId, requestId, "route", model, 0, 0,
-                Math.max(1, System.currentTimeMillis() - start), false, msg);
+                Math.max(1, System.currentTimeMillis() - start), false, false, msg);
     }
 
     // ===================== 辅助 =====================
@@ -324,7 +336,7 @@ public class ChatService {
         int prompt = ChatUtils.estimateTokens(ChatUtils.lastUserContent(request));
         int completion = (emittedChars + 1) / 2;
         long latency = Math.max(1, System.currentTimeMillis() - start);
-        recordUsage(apiKeyId, requestId, providerName, model, prompt, completion, latency, false, "CLIENT_ABORTED");
+        recordUsage(apiKeyId, requestId, providerName, model, prompt, completion, latency, false, false, "CLIENT_ABORTED");
     }
 
     private String newRequestId() {
@@ -334,7 +346,7 @@ public class ChatService {
     /** 写一条 usage_log + 累加该密钥的 used_tokens（total > 0 时） */
     private void recordUsage(Long apiKeyId, String requestId, String providerName, String model,
                              int promptTokens, int completionTokens, long latencyMs,
-                             boolean success, String errorMessage) {
+                             boolean success, boolean fallbackUsed, String errorMessage) {
         int total = promptTokens + completionTokens;
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
@@ -348,14 +360,16 @@ public class ChatService {
         log.setTotalTokens(total);
         log.setLatencyMs(latencyMs);
         log.setSuccess(success);
-        log.setFallbackUsed(false);
+        log.setFallbackUsed(fallbackUsed);
         log.setErrorMessage(errorMessage);
         log.setCreatedAt(now);
-        usageLogMapper.insert(log);
 
+        // 锁顺序：先 UPDATE 父表 api_key（拿 X 锁），再 INSERT usage_log（FK 检查要拿父行 S 锁）。
+        // 如果反过来，并发事务都先拿 S 锁再升级 X 锁，会触发 InnoDB 死锁。
         if (total > 0) {
             apiKeyMapper.addUsedTokens(apiKeyId, total, now);
             dailyBudgetService.addUsage(apiKeyId, total);
         }
+        usageLogMapper.insert(log);
     }
 }
