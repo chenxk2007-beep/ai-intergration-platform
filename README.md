@@ -37,7 +37,7 @@
 - 演示使用自动创建的专用密钥「验收演示专用」「验收演示-小额度」，不污染业务密钥；演示产生的调用日志/任务正常保留可查。
 - 端口/依赖自检真实探测：MySQL（表行数）、Redis（PING）、RabbitMQ（被动声明队列取消息数/消费者数）。
 - 验收辅助接口（仅管理员 `X-Admin-Token`）：`GET /api/v1/admin/demo/status`、`POST /api/v1/admin/demo/circuit/reset`、`POST /api/v1/admin/demo/budget/fill|reset`、`POST /api/v1/admin/demo/tasks/breakpoint`、`GET /api/v1/admin/demo/tasks/{taskId}/steps`。
-- RabbitMQ 高可靠投递：本地 `.env` 设置 `TASK_MQ_ENABLED=true` 后任务提交走 RabbitMQ 队列（持久化消息 + 发布确认 + 手动 ack + 死信队列），技术栈自检可看到 `task.dispatch.queue` 消费者数与 `task.dlq` 死信数。
+- RabbitMQ 高可靠投递：`docker compose` 一键全栈**默认开启**（`TASK_MQ_ENABLED=true`），任务提交走 RabbitMQ 队列（持久化消息 + 发布确认 + 手动 ack + 死信队列），技术栈自检可看到 `task.dispatch.queue` 消费者数与 `task.dlq` 死信数。
 - 验收演示不依赖真实 LLM Key：默认使用 mock 提供方；配置 `LLM_API_KEY` 后 `/models` 会自动多出 deepseek / Spring AI 提供方，技术栈自检会如实显示已注册状态。
 
 ## 技术栈
@@ -67,7 +67,7 @@ ai-intergration-platform/
 │  ├─ route/        RoutePlanner（降级链）/ ProviderCircuitBreaker（熔断）
 │  ├─ ratelimit/    TokenBucketRateLimiter（Redis+Lua 令牌桶）/ DailyBudgetService（每日预算）
 │  ├─ messaging/    TaskMessagePublisher / TaskMessageConsumer（RabbitMQ 高可靠投递）
-│  ├─ controller/   AdminKey / AdminLog / Task / AdminTask / Chat Controller + SpaForwardController（单端口刷新前端路由）
+│  ├─ controller/   AdminKey / AdminLog / Task / AdminTask / Chat / AdminDemo Controller + SpaForwardController（单端口刷新前端路由）
 │  ├─ service/      ApiKeyService / UsageLogService / TaskService / TaskEventHub / ChatService
 │  ├─ mapper/       MyBatis-Plus Mapper（5 张表）
 │  ├─ entity/       ApiKey / UsageLog / AiTask / AiTaskStep / TaskStateLog
@@ -99,10 +99,27 @@ docker compose up -d --build     # 起 MySQL 8.4 + Redis 7 + RabbitMQ 3 + 应用
 构建过程（`Dockerfile` 多阶段）：`node:22-alpine` 里 `npm ci + npm run build` 出 `web/dist` → `maven:3.9-eclipse-temurin-21`（阿里云镜像）构建 jar，并把 `web/dist` 拷进 `src/main/resources/static` → `eclipse-temurin:21-jre` 只运行 jar。`SpaForwardController` 负责把 `/admin/**`、`/play/**` 这类前端路由转发到 `index.html`，刷新页面不 404。
 
 - 管理员登录 `/admin/login`：`admin-dev-token`
-- 业务方登录 `/play/login`：种子密钥 `sk-4db5f72afd454ef8a1b2c3d4`
+- 业务方登录 `/play/login`：种子密钥 `sk-4db5f72afd454ef8a1b2c3d4`（登录页有「一键填入」按钮）
 - 需要真实模型：复制 `.env.example` 为 `.env`，填 `LLM_API_KEY`，再 `docker compose up -d --build`
-- 需要任务走 RabbitMQ：`.env` 里设 `TASK_MQ_ENABLED=true`
+- 任务走 RabbitMQ：compose 默认已开启（`TASK_MQ_ENABLED=true`）；想改回线程池在 `.env` 里设 `TASK_MQ_ENABLED=false`
 - 停止：`docker compose down`（加 `-v` 连数据库数据卷一起删）
+
+**克隆后 3 步开始验收**（Docker 方式，无需其它配置）：
+
+```bash
+git clone https://github.com/chenxk2007-beep/ai-intergration-platform.git
+cd ai-intergration-platform
+docker compose up -d --build      # 首次构建镜像（国内建议先配 registry-mirrors 镜像源）
+```
+
+1. 打开 http://localhost:8080/admin/login ，输入 `admin-dev-token` 进入管理台：
+   - **密钥管理**：点「演示：额度不足 402」「演示：每日预算 402」
+   - **调用日志**：点「演示：降级（mock-fail → 自动切备用）」「演示：熔断（连续失败 3 次 → 熔断 30s）」；演示后可点「重置熔断状态」恢复
+   - **任务管理**：点「提交正常任务」「提交驳回任务（重试 3 次 → 失败）」「提交后立即取消」「断点续跑演示」，在弹窗里看状态流转时间线和 `ai_task_step` 步骤表
+   - 右上角 **技术栈自检**：查看提供方注册 / MySQL 表行数 / Redis 配置 / Spring AI / RabbitMQ 队列与消费者 / 熔断器状态
+2. 打开 http://localhost:8080/play/login ，输入种子密钥 `sk-4db5f72afd454ef8a1b2c3d4`（或点「一键填入」）进入调试台：
+   - **对话调试台**：点「多模型切换演示」「限流演示（并发 25 次 → 429）」「降级演示」
+3. 演示数据已被改乱想重置：`docker compose down -v` 后再 `docker compose up -d`（重新执行 `schema.sql` 建表 + 种子数据，验收演示密钥会自动重建）
 
 ### 方式 B：本地开发（中间件 Docker + 应用本机跑，热更新）
 
@@ -117,7 +134,7 @@ cd web && npm install && npm run dev         # 前端 5173（/api 代理到 8080
 ### 方式 C：使用你自己的 MySQL
 
 > 还需要一个 Redis（默认 localhost:6379，限流 / 熔断 / 每日预算用；连不上时 fail-open 放行）。
-> RabbitMQ 默认关闭（`TASK_MQ_ENABLED=false` 走线程池）；需要时启动 RabbitMQ 并设 `TASK_MQ_ENABLED=true`。
+> RabbitMQ：`application.yaml` 默认关闭（`TASK_MQ_ENABLED=false` 走线程池；`docker compose` 一键全栈默认设为 `true`）；需要时启动 RabbitMQ 并设 `TASK_MQ_ENABLED=true`。
 
 1. 建库建账号并执行建表脚本：
 
@@ -180,7 +197,7 @@ npm run dev        # http://localhost:5173 ，/api 代理到 http://localhost:80
 | `LLM_BASE_URL` | `https://api.deepseek.com/v1` |
 | `DAILY_BUDGET_TOKENS` | `100000` |
 | `TASK_LEASE_SECONDS` | `6` |
-| `TASK_MQ_ENABLED` | `false`（true 时任务提交发 RabbitMQ 队列） |
+| `TASK_MQ_ENABLED` | `false`（application.yaml 默认；`docker compose` 一键全栈默认 `true`，任务提交走 RabbitMQ 队列） |
 | `SPRING_AI_PROVIDER_ENABLED` | `false`（true 且配 `LLM_API_KEY` 启用 Spring AI 提供方） |
 | `DEEPSEEK_PROVIDER_ENABLED` | `true`（可设 false 单独测 Spring AI 提供方） |
 

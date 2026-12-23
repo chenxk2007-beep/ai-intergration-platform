@@ -23,7 +23,7 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       ADMIN_TOKEN: ${ADMIN_TOKEN:-admin-dev-token}
-      TASK_MQ_ENABLED: ${TASK_MQ_ENABLED:-false}
+      TASK_MQ_ENABLED: ${TASK_MQ_ENABLED:-true}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       SPRING_AI_PROVIDER_ENABLED: ${SPRING_AI_PROVIDER_ENABLED:-false}
